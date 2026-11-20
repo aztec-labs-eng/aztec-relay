@@ -11,7 +11,6 @@ pub contract RelayLedger {
         gas: u64,
         max_aztec_per_gas: u128,
         tip: u128,
-        created_at: u64,
         deadline: u64,
         salt: Field,
     ) -> Field {}

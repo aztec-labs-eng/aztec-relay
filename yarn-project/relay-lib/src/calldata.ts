@@ -1,6 +1,6 @@
 import { Fr } from '@aztec-labs/aztec.js/fields';
 
-export const BYTES_PER_FIELD = 31;
+const BYTES_PER_FIELD = 31;
 export const RELAY_CALLDATA_FIELDS_512 = 17;
 
 export function packCalldata(calldata: Buffer): Fr[] {

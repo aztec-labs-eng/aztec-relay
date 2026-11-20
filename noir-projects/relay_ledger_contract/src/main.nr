@@ -43,6 +43,8 @@ pub contract RelayLedger {
         deadline: u64,
         salt: Field,
     ) -> Field {
+        // An L1 `address` cannot hold more than 160 bits, so a larger target would give an id that L1 cannot rebuild.
+        target.validate();
         let request = RelayRequest {
             app: self.msg_sender(),
             target,

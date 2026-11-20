@@ -1,4 +1,4 @@
-import { FeeAssetHandlerAbi } from '@aztec-foundation/l1-artifacts';
+import { FeeAssetHandlerAbi, InboxAbi, RollupAbi } from '@aztec-foundation/l1-artifacts';
 import { AztecAddress, EthAddress } from '@aztec-labs/aztec.js/addresses';
 import { waitForProven } from '@aztec-labs/aztec.js/contracts';
 import { Fr } from '@aztec-labs/aztec.js/fields';
@@ -26,15 +26,16 @@ import {
   type OutboxWitness,
   type RelayRequest,
   type RelayRequestParams,
+  computeCreditContent,
   computeRequestId,
   requestMessageLeaf,
   toOutboxWitness,
   toRelayRequest,
   toRequestRelayArgs,
 } from '@aztec-relay/relay-lib';
-import { Relayer, type RelayerL1Client } from '@aztec-relay/relayer';
+import { Relayer } from '@aztec-relay/relayer';
 
-import { type Address, type Hex, type TransactionReceipt, erc20Abi, maxUint256, parseAbi, parseEventLogs } from 'viem';
+import { type Address, type Hex, type TransactionReceipt, erc20Abi, maxUint256, parseEventLogs } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 
 // Anvil accounts 0 and 2 belong to the sequencer and the prover.
@@ -43,10 +44,13 @@ const L1_POLLING_INTERVAL_MS = 250;
 
 export const CLAIM_WINDOW = 3600n;
 
-// The AZTEC that the app's L1 account holds for its deposits.
 const FUNDING = 10_000n * 10n ** 18n;
 
-const ROLLUP_ABI = parseAbi(['function getEthPerFeeAsset() view returns (uint256)']);
+async function mined(l1: ExtendedViemWalletClient, hash: Hex): Promise<TransactionReceipt> {
+  const receipt = await l1.waitForTransactionReceipt({ hash });
+  expect(receipt.status).toBe('success');
+  return receipt;
+}
 
 export interface SentRequest {
   params: RelayRequestParams;
@@ -55,7 +59,6 @@ export interface SentRequest {
   receipt: TxReceipt;
 }
 
-// The suite's anvil, Aztec node and relay deployment. The first account is the app, and it requests its own relays.
 export class RelaySetup {
   private constructor(
     readonly context: EndToEndContext,
@@ -96,10 +99,7 @@ export class RelaySetup {
     const { contract: ledger } = await RelayLedgerContract.deploy(context.wallet, {
       immutablesHash: EthAddress.fromString(vault).toField(),
     }).send({ from: app });
-    const write = async (hash: Hex) => {
-      const receipt = await l1.waitForTransactionReceipt({ hash });
-      expect(receipt.status).toBe('success');
-    };
+    const write = (hash: Hex) => mined(l1, hash);
     await write(
       await l1.writeContract({
         address: vault,
@@ -142,7 +142,7 @@ export class RelaySetup {
   startRelayer(): Relayer {
     const relayer = new Relayer({
       node: this.context.aztecNode,
-      l1: this.relayerL1 as unknown as RelayerL1Client,
+      l1: this.relayerL1,
       ledger: this.ledger.address,
       vault: this.vault,
       pollIntervalMs: 500,
@@ -151,10 +151,8 @@ export class RelaySetup {
     return relayer;
   }
 
-  async sendL1(hash: Hex): Promise<TransactionReceipt> {
-    const receipt = await this.l1.waitForTransactionReceipt({ hash });
-    expect(receipt.status).toBe('success');
-    return receipt;
+  sendL1(hash: Hex): Promise<TransactionReceipt> {
+    return mined(this.l1, hash);
   }
 
   async l1Time(): Promise<bigint> {
@@ -165,7 +163,6 @@ export class RelaySetup {
     await this.context.aztecNodeService.getAutomineSequencer()!.warpTo(Number(timestamp));
   }
 
-  // The price of one gas unit in AZTEC, at the current base fee and rollup price.
   async aztecPerGas(): Promise<bigint> {
     const [block, ethPerFeeAsset] = await Promise.all([this.l1.getBlock(), this.ethPerFeeAsset()]);
     return (block.baseFeePerGas! * 10n ** 12n) / ethPerFeeAsset + 1n;
@@ -174,7 +171,7 @@ export class RelaySetup {
   ethPerFeeAsset(blockNumber?: bigint): Promise<bigint> {
     return this.l1.readContract({
       address: this.context.deployL1ContractsValues.l1ContractAddresses.rollupAddress.toString(),
-      abi: ROLLUP_ABI,
+      abi: RollupAbi,
       functionName: 'getEthPerFeeAsset',
       blockNumber,
     });
@@ -207,10 +204,11 @@ export class RelaySetup {
         args: [this.app.toString(), amount],
       }),
     );
+    const [{ args }] = parseEventLogs({ abi: InboxAbi, eventName: 'MessageSent', logs: receipt.logs });
+    expect(args.message.content).toEqual(computeCreditContent(this.app.toString(), amount));
     await this.credit(receipt);
   }
 
-  // Consumes on L2 the credit message that the vault sent in `receipt`.
   async credit(receipt: TransactionReceipt): Promise<void> {
     const [{ args }] = parseEventLogs({ abi: RelayVaultAbi, eventName: 'Credited', logs: receipt.logs });
     await this.#makeMessageConsumable(Fr.fromHexString(args.messageHash));

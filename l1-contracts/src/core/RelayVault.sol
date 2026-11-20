@@ -58,21 +58,20 @@ contract RelayVault is IRelayVault {
     _credit(_app, _amount);
   }
 
-  function claim(address _relayer, ClaimItem[] calldata _items) external returns (uint256 total) {
+  function claim(ClaimItem[] calldata _items) external returns (uint256 total) {
     for (uint256 i = 0; i < _items.length; i++) {
       RelayRequest calldata request = _items[i].request;
       ReceiptWitness calldata receipt = _items[i].receipt;
       bytes32 id = RelayLib.requestId(request);
       _consume(id, _items[i].outbox);
 
-      require(receipt.gasLimit >= request.gas, GasLimitTooLow(i));
-      bytes32 leaf = RelayLib.receiptLeaf(id, request.target, request.calldataHash, receipt.gasLimit, receipt.gasUsed);
+      bytes32 leaf = RelayLib.receiptLeaf(id, request.target, request.calldataHash, request.gas, receipt.gasUsed);
       require(RelayLib.verify(leaf, receipt.leafIndex, receipt.path, receipt.receiptsRoot), ReceiptNotFound(i));
-      uint256 batch = EXECUTOR.batches(RelayLib.batchKey(_relayer, receipt.receiptsRoot));
+      uint256 batch = EXECUTOR.batches(RelayLib.batchKey(msg.sender, receipt.receiptsRoot));
       require(batch != 0, ReceiptNotFound(i));
-      total += _settle(i, id, _relayer, request, receipt.gasUsed, batch);
+      total += _settle(id, request, receipt.gasUsed, batch);
     }
-    AZTEC.safeTransfer(_relayer, total);
+    AZTEC.safeTransfer(msg.sender, total);
   }
 
   function executeAndClaim(ExecuteAndClaimItem[] calldata _items) external returns (uint256 total) {
@@ -82,13 +81,12 @@ contract RelayVault is IRelayVault {
       require(Hash.sha256ToField(_items[i].prefix) == request.calldataHash, CalldataMismatch(i));
       bytes32 id = RelayLib.requestId(request);
       _consume(id, _items[i].outbox);
-      calls[i] = RelayCall(id, request.target, _items[i].prefix, _items[i].suffix, request.gas);
+      calls[i] = RelayCall(id, request.target, _items[i].prefix, _items[i].suffix, request.gas, request.deadline);
     }
 
-    (bytes32 root, uint256[] memory gasUsed) = EXECUTOR.executeBatch(calls);
-    uint256 batch = EXECUTOR.batches(RelayLib.batchKey(address(this), root));
+    (, uint256[] memory gasUsed, uint256 batch) = EXECUTOR.executeBatch(calls);
     for (uint256 i = 0; i < _items.length; i++) {
-      total += _settle(i, calls[i].requestId, msg.sender, _items[i].request, gasUsed[i], batch);
+      total += _settle(calls[i].requestId, _items[i].request, gasUsed[i], batch);
     }
     AZTEC.safeTransfer(msg.sender, total);
   }
@@ -109,20 +107,16 @@ contract RelayVault is IRelayVault {
     _credit(_app, amount);
   }
 
-  function _settle(
-    uint256 _index,
-    bytes32 _requestId,
-    address _relayer,
-    RelayRequest calldata _request,
-    uint256 _gasUsed,
-    uint256 _batch
-  ) internal returns (uint256 payment) {
+  function _settle(bytes32 _requestId, RelayRequest calldata _request, uint256 _gasUsed, uint256 _batch)
+    internal
+    returns (uint256 payment)
+  {
     (uint256 time, uint256 baseFee, uint256 ethPerFeeAsset) = RelayLib.unpackBatch(_batch);
-    require(time <= _request.deadline, ReceiptAfterDeadline(_index, time));
+    require(time <= _request.deadline, ReceiptAfterDeadline(_requestId));
     uint256 gasPayment = RelayLib.gasPayment(_request, _gasUsed, baseFee, ethPerFeeAsset);
     remainders[_request.app] += RelayLib.maxGasPayment(_request) - gasPayment;
     payment = gasPayment + _request.tip;
-    emit Claimed(_requestId, _relayer, payment);
+    emit Claimed(_requestId, msg.sender, payment);
   }
 
   function _consume(bytes32 _requestId, OutboxWitness calldata _witness) internal {

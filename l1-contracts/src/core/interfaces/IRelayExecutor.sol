@@ -9,10 +9,13 @@ interface IRelayExecutor {
   event BatchExecuted(address indexed relayer, bytes32 receiptsRoot);
 
   error EmptyBatch();
+  error Expired(uint256 index);
   error InsufficientGas(uint256 index);
   error CallFailed(uint256 index);
 
-  function executeBatch(RelayCall[] calldata _calls) external returns (bytes32 root, uint256[] memory gasUsed);
+  function executeBatch(RelayCall[] calldata _calls)
+    external
+    returns (bytes32 root, uint256[] memory gasUsed, uint256 batch);
 
   function batches(bytes32 _batchKey) external view returns (uint256);
 

@@ -1448,13 +1448,10 @@ __metadata:
   resolution: "@aztec-relay/end-to-end@workspace:end-to-end"
   dependencies:
     "@aztec-foundation/l1-artifacts": "npm:6.0.0"
-    "@aztec-labs/accounts": "npm:6.0.0"
-    "@aztec-labs/aztec-node": "npm:6.0.0"
     "@aztec-labs/aztec.js": "npm:6.0.0"
     "@aztec-labs/end-to-end": "npm:6.0.0-nightly.20260924"
     "@aztec-labs/ethereum": "npm:6.0.0"
     "@aztec-labs/foundation": "npm:6.0.0"
-    "@aztec-labs/noir-contracts.js": "npm:6.0.0"
     "@aztec-labs/stdlib": "npm:6.0.0"
     "@aztec-relay/l1-contracts": "workspace:^"
     "@aztec-relay/noir-contracts.js": "workspace:^"

@@ -18,16 +18,21 @@ contract RelayExecutor is IRelayExecutor {
     ROLLUP = _rollup;
   }
 
-  function executeBatch(RelayCall[] calldata _calls) external returns (bytes32 root, uint256[] memory gasUsed) {
+  function executeBatch(RelayCall[] calldata _calls)
+    external
+    returns (bytes32 root, uint256[] memory gasUsed, uint256 batch)
+  {
     uint256 n = _calls.length;
     require(n > 0, EmptyBatch());
     bytes32[] memory leaves = new bytes32[](n);
     gasUsed = new uint256[](n);
     for (uint256 i = 0; i < n; i++) {
       RelayCall calldata c = _calls[i];
+      require(block.timestamp <= c.deadline, Expired(i));
+      bytes memory data = bytes.concat(c.prefix, c.suffix);
       require(gasleft() >= c.gasLimit * 64 / 63 + CALL_GAS_BUFFER, InsufficientGas(i));
       uint256 before = gasleft();
-      (bool ok,) = c.target.call{gas: c.gasLimit}(bytes.concat(c.prefix, c.suffix));
+      (bool ok,) = c.target.call{gas: c.gasLimit}(data);
       uint256 left = gasleft();
       require(ok, CallFailed(i));
       gasUsed[i] = before > left ? before - left : 0;
@@ -35,8 +40,8 @@ contract RelayExecutor is IRelayExecutor {
       emit CallExecuted(c.requestId, gasUsed[i]);
     }
     root = RelayLib.merkleRoot(leaves);
-    batches[RelayLib.batchKey(msg.sender, root)] =
-      RelayLib.packBatch(block.timestamp, block.basefee, EthPerFeeAssetE12.unwrap(ROLLUP.getEthPerFeeAsset()));
+    batch = RelayLib.packBatch(block.timestamp, block.basefee, EthPerFeeAssetE12.unwrap(ROLLUP.getEthPerFeeAsset()));
+    batches[RelayLib.batchKey(msg.sender, root)] = batch;
     emit BatchExecuted(msg.sender, root);
   }
 }

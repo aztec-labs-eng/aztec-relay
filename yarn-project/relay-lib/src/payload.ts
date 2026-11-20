@@ -1,5 +1,4 @@
-import type { AztecAddress } from '@aztec-labs/aztec.js/addresses';
-import { EthAddress } from '@aztec-labs/aztec.js/addresses';
+import { AztecAddress, EthAddress } from '@aztec-labs/aztec.js/addresses';
 import { Fr } from '@aztec-labs/aztec.js/fields';
 import type { FunctionSelector } from '@aztec-labs/stdlib/abi';
 import type { Tx } from '@aztec-labs/stdlib/tx';
@@ -9,8 +8,8 @@ import { type Address, type Hex, bytesToHex, hexToBytes } from 'viem';
 import { RELAY_CALLDATA_FIELDS_512, packCalldata, unpackCalldata } from './calldata.js';
 import { type RelayRequest, computeCalldataHash } from './request.js';
 
-export const DEBIT_FIELDS = 2;
-export const RELAY_PAYLOAD_FIELDS = 8;
+const DEBIT_FIELDS = 2;
+const RELAY_PAYLOAD_FIELDS = 8;
 
 export interface RelayRequestParams {
   target: Address;
@@ -23,10 +22,9 @@ export interface RelayRequestParams {
   salt: Hex;
 }
 
-export interface RelayPayload {
-  request: RelayRequest;
-  calldata: Hex;
-  outboxMessage: Hex;
+export interface DecodedRequest {
+  app: AztecAddress;
+  params: RelayRequestParams;
 }
 
 export function toRelayRequest(app: AztecAddress, params: RelayRequestParams): RelayRequest {
@@ -59,11 +57,10 @@ export function toRequestRelayArgs(
   ];
 }
 
-// The relay requests that `ledger` enqueued in the tx. `debitSelector` is the selector of the ledger's `_request_relay`.
 // The caller must still check each request against the L2-to-L1 messages of the tx.
-export function decodeRelayPayloads(tx: Tx, ledger: AztecAddress, debitSelector: FunctionSelector): RelayPayload[] {
+export function decodeRelayRequests(tx: Tx, ledger: AztecAddress, debitSelector: FunctionSelector): DecodedRequest[] {
   const length = 1 + DEBIT_FIELDS + RELAY_PAYLOAD_FIELDS + RELAY_CALLDATA_FIELDS_512;
-  const payloads: RelayPayload[] = [];
+  const requests: DecodedRequest[] = [];
   for (const { request, calldata: values } of tx.getPublicCallRequestsWithCalldata()) {
     if (
       !request.contractAddress.equals(ledger) ||
@@ -75,24 +72,22 @@ export function decodeRelayPayloads(tx: Tx, ledger: AztecAddress, debitSelector:
     }
     const [, app, , target, calldataLen, outboxMessage, gas, maxAztecPerGas, tip, deadline, salt, ...packed] = values;
     try {
-      const calldata = bytesToHex(unpackCalldata(packed, Number(calldataLen.toBigInt())));
-      payloads.push({
-        request: {
-          app: app.toString(),
+      requests.push({
+        app: AztecAddress.fromFieldUnsafe(app),
+        params: {
           target: EthAddress.fromField(target).toString(),
-          calldataHash: computeCalldataHash(calldata),
+          calldata: bytesToHex(unpackCalldata(packed, Number(calldataLen.toBigInt()))),
+          outboxMessage: outboxMessage.toString(),
           gas: gas.toBigInt(),
           maxAztecPerGas: maxAztecPerGas.toBigInt(),
           tip: tip.toBigInt(),
           deadline: deadline.toBigInt(),
           salt: salt.toString(),
         },
-        calldata,
-        outboxMessage: outboxMessage.toString(),
       });
     } catch {
       continue;
     }
   }
-  return payloads;
+  return requests;
 }

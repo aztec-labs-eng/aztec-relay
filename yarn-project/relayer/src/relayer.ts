@@ -3,8 +3,10 @@ import { type EventCursor, getPublicEvents } from '@aztec-labs/aztec.js/events';
 import { Fr } from '@aztec-labs/aztec.js/fields';
 import type { AztecNode } from '@aztec-labs/aztec.js/node';
 import { BlockNumber } from '@aztec-labs/foundation/branded-types';
-import { type Logger, createLogger } from '@aztec-labs/foundation/log';
+import { createLogger } from '@aztec-labs/foundation/log';
+import { RunningPromise } from '@aztec-labs/foundation/running-promise';
 import { FunctionSelector } from '@aztec-labs/stdlib/abi';
+import { getL2ToL1MessageLeafId } from '@aztec-labs/stdlib/messaging';
 import type { TxHash } from '@aztec-labs/stdlib/tx';
 
 import { RelayExecutorAbi, RelayVaultAbi } from '@aztec-relay/l1-contracts';
@@ -12,96 +14,97 @@ import { RelayLedgerContract } from '@aztec-relay/noir-contracts.js/RelayLedger'
 import {
   type MessageDomain,
   type ReceiptWitness,
-  type RelayPayload,
+  type RelayRequest,
+  type RelayRequestParams,
   computeRequestId,
-  decodeRelayPayloads,
+  decodeRelayRequests,
   feeAssetToEth,
   gasPayment,
   outboxSuffix,
+  receiptLeaf,
   requestMessageLeaf,
   toOutboxWitness,
+  toRelayRequest,
 } from '@aztec-relay/relay-lib';
 
 import {
   type Account,
   type Address,
   type Chain,
+  type Client,
   type Hex,
   type PublicActions,
+  type RpcSchema,
   type TransactionReceipt,
   type Transport,
-  type WalletClient,
+  type WalletActions,
+  isAddressEqual,
   parseAbi,
   parseEventLogs,
 } from 'viem';
 
-export type RelayerL1Client = WalletClient<Transport, Chain, Account> & PublicActions<Transport, Chain, Account>;
+export type RelayerL1Client = Client<
+  Transport,
+  Chain,
+  Account,
+  RpcSchema | undefined,
+  PublicActions<Transport, Chain> & WalletActions<Chain, Account>
+>;
 
 export interface RelayerConfig {
   node: AztecNode;
   l1: RelayerL1Client;
   ledger: AztecAddress;
   vault: Address;
-  // The first L2 block to scan. Defaults to the block after the proven tip.
-  startBlock?: number;
   pollIntervalMs?: number;
-  logger?: Logger;
 }
 
 interface TrackedRequest {
   id: Hex;
-  payload: RelayPayload;
+  request: RelayRequest;
+  params: RelayRequestParams;
   txHash: TxHash;
-  // The Outbox leaf of the request message.
   leaf: Fr;
-  receipt?: ReceiptWitness;
+}
+
+interface Quote {
+  fees: { maxFeePerGas: bigint; maxPriorityFeePerGas: bigint };
+  baseFee: bigint;
+  ethPerFeeAsset: bigint;
 }
 
 const ROLLUP_ABI = parseAbi(['function getEthPerFeeAsset() view returns (uint256)']);
+const OUTBOX_ABI = parseAbi([
+  'function hasMessageBeenConsumedAtEpoch(uint256 epoch, uint256 leafId) view returns (bool)',
+]);
 const GAS_LIMIT_BUFFER_PERCENT = 120n;
+// What a later `claim` of one request can cost: about 88k gas, plus three storage slots that may be new.
+const CLAIM_GAS_ALLOWANCE = 150_000n;
 
 export class Relayer {
-  private readonly log: Logger;
+  private readonly log = createLogger('aztec-relay:relayer');
   private readonly pending = new Map<Hex, TrackedRequest>();
-  private readonly executed = new Map<Hex, TrackedRequest>();
+  private readonly executed = new Map<Hex, TrackedRequest & { receipt: ReceiptWitness }>();
+  private readonly loop: RunningPromise;
   private nextBlock?: number;
-  private l1Context?: { executor: Address; rollup: Address; domain: MessageDomain; debitSelector: FunctionSelector };
-  private loop?: Promise<void>;
-  private wake?: () => void;
-  private running = false;
+  private l1Context?: {
+    executor: Address;
+    rollup: Address;
+    outbox: Address;
+    domain: MessageDomain;
+    debitSelector: FunctionSelector;
+  };
 
   constructor(private readonly config: RelayerConfig) {
-    this.log = config.logger ?? createLogger('aztec-relay:relayer');
-    this.nextBlock = config.startBlock;
+    this.loop = new RunningPromise(() => this.runOnce(), this.log, config.pollIntervalMs ?? 1000);
   }
 
   start(): void {
-    if (this.running) {
-      return;
-    }
-    this.running = true;
-    this.loop = (async () => {
-      while (this.running) {
-        try {
-          await this.runOnce();
-        } catch (err) {
-          this.log.error(`Relayer poll failed: ${String(err)}`);
-        }
-        await new Promise<void>(resolve => {
-          const timer = setTimeout(resolve, this.config.pollIntervalMs ?? 1000);
-          this.wake = () => {
-            clearTimeout(timer);
-            resolve();
-          };
-        });
-      }
-    })();
+    this.loop.start();
   }
 
-  async stop(): Promise<void> {
-    this.running = false;
-    this.wake?.();
-    await this.loop;
+  stop(): Promise<void> {
+    return this.loop.stop();
   }
 
   async runOnce(): Promise<void> {
@@ -113,8 +116,9 @@ export class Relayer {
   async #context() {
     if (!this.l1Context) {
       const { l1, vault, ledger } = this.config;
-      const [executor, rollupVersion] = await Promise.all([
+      const [executor, outbox, rollupVersion] = await Promise.all([
         l1.readContract({ address: vault, abi: RelayVaultAbi, functionName: 'EXECUTOR' }),
+        l1.readContract({ address: vault, abi: RelayVaultAbi, functionName: 'OUTBOX' }),
         l1.readContract({ address: vault, abi: RelayVaultAbi, functionName: 'VERSION' }),
       ]);
       const rollup = await l1.readContract({ address: executor, abi: RelayExecutorAbi, functionName: 'ROLLUP' });
@@ -122,6 +126,7 @@ export class Relayer {
       this.l1Context = {
         executor,
         rollup,
+        outbox,
         domain: { ledger, vault, rollupVersion, chainId: BigInt(l1.chain.id) },
         debitSelector: await FunctionSelector.fromNameAndParameters(debit.name, debit.parameters),
       };
@@ -129,10 +134,11 @@ export class Relayer {
     return this.l1Context;
   }
 
-  // Reads the `RelayRequested` markers of the checkpointed blocks, and keeps the requests of each marked tx.
+  // Only checkpointed blocks are scanned: an earlier block can still be replaced.
   async #sync(): Promise<void> {
     const { node, ledger } = this.config;
     const tip = await node.getBlockNumber('checkpointed');
+    // Older requests are skipped at startup: the node drops the payload of a tx once the tx is finalized.
     this.nextBlock ??= (await node.getBlockNumber('proven')) + 1;
     if (tip < this.nextBlock) {
       return;
@@ -165,24 +171,29 @@ export class Relayer {
       this.log.warn(`The node no longer holds tx ${txHash.toString()}, so its relay requests are lost`);
       return;
     }
-    for (const payload of decodeRelayPayloads(tx, ledger, debitSelector)) {
-      const id = computeRequestId(payload.request);
+    for (const { app, params } of decodeRelayRequests(tx, ledger, debitSelector)) {
+      const request = toRelayRequest(app, params);
+      const id = computeRequestId(request);
       const leaf = requestMessageLeaf(id, domain);
+      // The payload is trusted only if the tx sent the message of the request that it describes.
       if (!effect.data.l2ToL1Msgs.some(message => message.equals(leaf))) {
         this.log.warn(`Tx ${txHash.toString()} carries a relay payload without its request message`);
         continue;
       }
       if (!this.executed.has(id)) {
-        this.pending.set(id, { id, payload, txHash, leaf });
+        this.pending.set(id, { id, request, params, txHash, leaf });
         this.log.info(`Discovered relay request ${id}`);
       }
     }
   }
 
   async #execute(): Promise<void> {
+    if (this.pending.size === 0) {
+      return;
+    }
     const { timestamp } = await this.config.l1.getBlock();
     for (const tracked of [...this.pending.values()]) {
-      if (tracked.payload.request.deadline < timestamp) {
+      if (tracked.request.deadline < timestamp) {
         this.pending.delete(tracked.id);
         this.log.info(`Relay request ${tracked.id} expired`);
         continue;
@@ -198,41 +209,43 @@ export class Relayer {
   async #executeOne(tracked: TrackedRequest): Promise<void> {
     const { node, l1, vault } = this.config;
     const { executor } = await this.#context();
-    const { request, calldata, outboxMessage } = tracked.payload;
+    const { id, request, params } = tracked;
 
-    // A simulation without fees runs with a base fee of zero on some nodes, and then prices the gas at zero.
-    const fees = await l1.estimateFeesPerGas();
     const requestWitness = await node.getL2ToL1MembershipWitness(tracked.txHash, tracked.leaf);
     let suffix: Hex = '0x';
-    if (BigInt(outboxMessage) !== 0n) {
+    if (BigInt(params.outboxMessage) !== 0n) {
       // The call consumes an Outbox message of the request's own tx, so it waits for the proof.
-      const witness = await node.getL2ToL1MembershipWitness(tracked.txHash, Fr.fromHexString(outboxMessage));
+      const witness = await node.getL2ToL1MembershipWitness(tracked.txHash, Fr.fromHexString(params.outboxMessage));
       if (!witness) {
         return;
       }
-      suffix = outboxSuffix(calldata, toOutboxWitness(witness));
+      suffix = outboxSuffix(params.calldata, toOutboxWitness(witness));
     }
+    // One quote prices the payment and the cost. A simulation without fees runs with a base fee of zero on some
+    // nodes, and then prices the gas at zero.
+    const quote = await this.#quote();
+    const sender = { account: l1.account, ...quote.fees };
 
     if (requestWitness) {
-      const item = { request, prefix: calldata, suffix, outbox: toOutboxWitness(requestWitness) };
+      const item = { request, prefix: params.calldata, suffix, outbox: toOutboxWitness(requestWitness) };
       const call = { address: vault, abi: RelayVaultAbi, functionName: 'executeAndClaim', args: [[item]] } as const;
-      const { result: payment } = await l1.simulateContract({ ...call, ...fees, account: l1.account });
-      const gas = await l1.estimateContractGas({ ...call, ...fees, account: l1.account });
-      if (!(await this.#covers(tracked.id, payment, gas))) {
-        return;
+      const { result: payment } = await l1.simulateContract({ ...call, ...sender });
+      const gas = await l1.estimateContractGas({ ...call, ...sender });
+      if (this.#covers(id, payment, gas, quote)) {
+        await this.#send(await l1.writeContract({ ...call, ...sender, gas: (gas * GAS_LIMIT_BUFFER_PERCENT) / 100n }));
+        this.pending.delete(id);
+        this.log.info(`Executed and claimed relay request ${id} for ${payment} AZTEC wei`);
       }
-      await this.#send(await l1.writeContract({ ...call, ...fees, gas: (gas * GAS_LIMIT_BUFFER_PERCENT) / 100n }));
-      this.pending.delete(tracked.id);
-      this.log.info(`Executed and claimed relay request ${tracked.id} for ${payment} AZTEC wei`);
       return;
     }
 
     const relayCall = {
-      requestId: tracked.id,
+      requestId: id,
       target: request.target,
-      prefix: calldata,
+      prefix: params.calldata,
       suffix,
       gasLimit: request.gas,
+      deadline: request.deadline,
     };
     const call = {
       address: executor,
@@ -240,82 +253,94 @@ export class Relayer {
       functionName: 'executeBatch',
       args: [[relayCall]],
     } as const;
-    const { result } = await l1.simulateContract({ ...call, ...fees, account: l1.account });
-    const gas = await l1.estimateContractGas({ ...call, ...fees, account: l1.account });
-    const { baseFee, ethPerFeeAsset } = await this.#price();
-    const payment = gasPayment(request, result[1][0], baseFee, ethPerFeeAsset) + request.tip;
-    if (!(await this.#covers(tracked.id, payment, gas))) {
+    const { result } = await l1.simulateContract({ ...call, ...sender });
+    const gas = await l1.estimateContractGas({ ...call, ...sender });
+    const payment = gasPayment(request, result[1][0], quote.baseFee, quote.ethPerFeeAsset) + request.tip;
+    if (!this.#covers(id, payment, gas + CLAIM_GAS_ALLOWANCE, quote)) {
       return;
     }
-    const receipt = await this.#send(
-      await l1.writeContract({ ...call, ...fees, gas: (gas * GAS_LIMIT_BUFFER_PERCENT) / 100n }),
+    const { logs } = await this.#send(
+      await l1.writeContract({ ...call, ...sender, gas: (gas * GAS_LIMIT_BUFFER_PERCENT) / 100n }),
     );
-    const [batch] = parseEventLogs({ abi: RelayExecutorAbi, eventName: 'BatchExecuted', logs: receipt.logs });
-    const [executed] = parseEventLogs({ abi: RelayExecutorAbi, eventName: 'CallExecuted', logs: receipt.logs });
-    tracked.receipt = {
-      receiptsRoot: batch.args.receiptsRoot,
-      gasLimit: request.gas,
-      gasUsed: executed.args.gasUsed,
-      leafIndex: 0n,
-      path: [],
-    };
-    this.pending.delete(tracked.id);
-    this.executed.set(tracked.id, tracked);
-    this.log.info(`Executed relay request ${tracked.id}`);
+
+    // The target can emit logs that look like the executor's, and it can call the executor itself. Only the
+    // executor's batch for this account is the receipt, and its root is the leaf of the one call.
+    const own = logs.filter(log => isAddressEqual(log.address, executor));
+    const root = parseEventLogs({ abi: RelayExecutorAbi, eventName: 'BatchExecuted', logs: own }).find(log =>
+      isAddressEqual(log.args.relayer, l1.account.address),
+    )?.args.receiptsRoot;
+    const gasUsed = parseEventLogs({ abi: RelayExecutorAbi, eventName: 'CallExecuted', logs: own })
+      .map(log => log.args.gasUsed)
+      .find(used => receiptLeaf(id, request.target, request.calldataHash, request.gas, used) === root);
+    this.pending.delete(id);
+    if (root === undefined || gasUsed === undefined) {
+      throw new Error(`The transaction that ran relay request ${id} has no receipt for it`);
+    }
+    this.executed.set(id, { ...tracked, receipt: { receiptsRoot: root, gasUsed, leafIndex: 0n, path: [] } });
+    this.log.info(`Executed relay request ${id}`);
   }
 
-  // Puts every executed request that a proof covers into one claim.
   async #claim(): Promise<void> {
     const { node, l1, vault } = this.config;
-    const claimable: TrackedRequest[] = [];
+    const { outbox } = await this.#context();
+    const claim = { address: vault, abi: RelayVaultAbi, functionName: 'claim' } as const;
+    const ids: Hex[] = [];
     const items = [];
-    for (const tracked of this.executed.values()) {
-      const witness = await node.getL2ToL1MembershipWitness(tracked.txHash, tracked.leaf);
-      if (witness) {
-        claimable.push(tracked);
-        items.push({ request: tracked.payload.request, outbox: toOutboxWitness(witness), receipt: tracked.receipt! });
+    for (const { id, request, txHash, leaf, receipt } of this.executed.values()) {
+      const witness = await node.getL2ToL1MembershipWitness(txHash, leaf);
+      if (!witness) {
+        continue;
       }
+      const consumed = await l1.readContract({
+        address: outbox,
+        abi: OUTBOX_ABI,
+        functionName: 'hasMessageBeenConsumedAtEpoch',
+        args: [BigInt(witness.epochNumber), getL2ToL1MessageLeafId(witness)],
+      });
+      if (consumed) {
+        this.executed.delete(id);
+        this.log.warn(`Relay request ${id} was refunded before its claim`);
+        continue;
+      }
+      const item = { request, outbox: toOutboxWitness(witness), receipt };
+      try {
+        // One item that reverts must not block the others. It stays for the next poll.
+        await l1.simulateContract({ ...claim, args: [[item]], account: l1.account });
+      } catch (err) {
+        this.log.warn(`Relay request ${id} cannot be claimed now: ${String(err)}`);
+        continue;
+      }
+      ids.push(id);
+      items.push(item);
     }
     if (items.length === 0) {
       return;
     }
-    const call = {
-      address: vault,
-      abi: RelayVaultAbi,
-      functionName: 'claim',
-      args: [l1.account.address, items],
-    } as const;
-    const { result: payment } = await l1.simulateContract({ ...call, account: l1.account });
-    await this.#send(await l1.writeContract(call));
-    for (const tracked of claimable) {
-      this.executed.delete(tracked.id);
+    await this.#send(await l1.writeContract({ ...claim, args: [items] }));
+    for (const id of ids) {
+      this.executed.delete(id);
     }
-    this.log.info(`Claimed ${items.length} relay requests for ${payment} AZTEC wei`);
+    this.log.info(`Claimed ${items.length} relay requests`);
   }
 
-  async #price(): Promise<{ baseFee: bigint; ethPerFeeAsset: bigint }> {
+  async #quote(): Promise<Quote> {
     const { l1 } = this.config;
     const { rollup } = await this.#context();
-    const [block, ethPerFeeAsset] = await Promise.all([
+    const [fees, block, ethPerFeeAsset] = await Promise.all([
+      l1.estimateFeesPerGas(),
       l1.getBlock({ blockTag: 'pending' }),
       l1.readContract({ address: rollup, abi: ROLLUP_ABI, functionName: 'getEthPerFeeAsset' }),
     ]);
-    return { baseFee: block.baseFeePerGas ?? 0n, ethPerFeeAsset };
+    return { fees, baseFee: block.baseFeePerGas ?? 0n, ethPerFeeAsset };
   }
 
-  // Whether a payment in AZTEC covers the L1 cost of the transaction that earns it.
-  async #covers(id: Hex, payment: bigint, gas: bigint): Promise<boolean> {
-    const [{ baseFee, ethPerFeeAsset }, priorityFee] = await Promise.all([
-      this.#price(),
-      this.config.l1.estimateMaxPriorityFeePerGas(),
-    ]);
-    const cost = gas * (baseFee + priorityFee);
-    const paymentInEth = feeAssetToEth(payment, ethPerFeeAsset);
+  #covers(id: Hex, payment: bigint, gas: bigint, quote: Quote): boolean {
+    const cost = gas * (quote.baseFee + quote.fees.maxPriorityFeePerGas);
+    const paymentInEth = feeAssetToEth(payment, quote.ethPerFeeAsset);
     if (paymentInEth < cost) {
       this.log.debug(`Relay request ${id} pays ${paymentInEth} wei, below its cost of ${cost} wei`);
-      return false;
     }
-    return true;
+    return paymentInEth >= cost;
   }
 
   async #send(hash: Hex): Promise<TransactionReceipt> {

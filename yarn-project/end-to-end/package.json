@@ -11,13 +11,10 @@
   },
   "dependencies": {
     "@aztec-foundation/l1-artifacts": "6.0.0",
-    "@aztec-labs/accounts": "6.0.0",
-    "@aztec-labs/aztec-node": "6.0.0",
     "@aztec-labs/aztec.js": "6.0.0",
     "@aztec-labs/end-to-end": "6.0.0-nightly.20260924",
     "@aztec-labs/ethereum": "6.0.0",
     "@aztec-labs/foundation": "6.0.0",
-    "@aztec-labs/noir-contracts.js": "6.0.0",
     "@aztec-labs/stdlib": "6.0.0",
     "@aztec-relay/l1-contracts": "workspace:^",
     "@aztec-relay/noir-contracts.js": "workspace:^",

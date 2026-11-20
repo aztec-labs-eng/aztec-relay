@@ -15,7 +15,7 @@ export interface RelayRequest {
 
 const ETH_PER_FEE_ASSET_PRECISION = 10n ** 12n;
 
-export function sha256ToField(data: Hex): Hex {
+function sha256ToField(data: Hex): Hex {
   return sha256ToFr([Buffer.from(hexToBytes(data))]).toString();
 }
 

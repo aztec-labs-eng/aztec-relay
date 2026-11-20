@@ -27,9 +27,9 @@ import { encodeFunctionData, parseEventLogs, slice, toFunctionSelector, toHex, z
 
 import { CLAIM_WINDOW, RelaySetup, type SentRequest } from './test_utils/relay_setup.js';
 
-const DEPOSIT = 200n * 10n ** 18n;
-// Covers what the gas payment does not: the relayer's overhead around the call, and its priority fee.
-const TIP = 50n * 10n ** 18n;
+const DEPOSIT = 400n * 10n ** 18n;
+// Covers what the gas payment does not: the relayer's overhead around the call, its claim, and its priority fee.
+const TIP = 100n * 10n ** 18n;
 const SWEEP_GAS = 100_000n;
 const EXIT_GAS = 300_000n;
 const EXIT_AMOUNT = 1000n;
@@ -57,7 +57,6 @@ describe('relay', () => {
 
   const randomField = () => Fr.random().toString();
 
-  // A request for the mock sweeper, with no Outbox message, that pays more than it costs to run.
   const sweepParams = async (overrides: Partial<RelayRequestParams> = {}): Promise<RelayRequestParams> => ({
     target: t.sweeper,
     calldata: encodeFunctionData({ abi: MockSweeperAbi, functionName: 'sweep', args: [toHex(randomBytes(32))] }),
@@ -262,6 +261,7 @@ describe('relay', () => {
             prefix: params.calldata,
             suffix: '0x' as const,
             gasLimit: request.gas,
+            deadline: request.deadline,
           })),
         ],
       }),
@@ -279,18 +279,11 @@ describe('relay', () => {
         abi: [...RelayVaultAbi, ...OutboxAbi],
         functionName: 'claim',
         args: [
-          t.l1.account.address,
           [
             {
               request: sent[i].request,
               outbox: await t.outboxWitness(sent[i].receipt.txHash, sent[i].id),
-              receipt: {
-                receiptsRoot: root,
-                gasLimit: sent[i].request.gas,
-                gasUsed: gasUsed[i],
-                leafIndex: BigInt(i),
-                path: paths[i],
-              },
+              receipt: { receiptsRoot: root, gasUsed: gasUsed[i], leafIndex: BigInt(i), path: paths[i] },
             },
           ],
         ],

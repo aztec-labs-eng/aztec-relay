@@ -29,7 +29,6 @@ export function toOutboxWitness(witness: L2ToL1MembershipWitness): OutboxWitness
   };
 }
 
-// The Outbox leaf of the message that the ledger sends to the vault for a request.
 export function requestMessageLeaf(requestId: Hex, domain: MessageDomain): Fr {
   return computeL2ToL1MessageHash({
     l2Sender: domain.ledger,

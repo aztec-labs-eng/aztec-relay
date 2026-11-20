@@ -2,7 +2,6 @@ import { type Address, type Hex, encodeAbiParameters, keccak256, zeroHash } from
 
 export interface ReceiptWitness {
   receiptsRoot: Hex;
-  gasLimit: bigint;
   gasUsed: bigint;
   leafIndex: bigint;
   path: Hex[];
@@ -21,18 +20,6 @@ export function receiptLeaf(
       [requestId, target, calldataHash, gasLimit, gasUsed],
     ),
   );
-}
-
-export function batchKey(relayer: Address, receiptsRoot: Hex): Hex {
-  return keccak256(encodeAbiParameters([{ type: 'address' }, { type: 'bytes32' }], [relayer, receiptsRoot]));
-}
-
-export function unpackBatch(packed: bigint): { time: bigint; baseFee: bigint; ethPerFeeAsset: bigint } {
-  return {
-    time: packed & ((1n << 64n) - 1n),
-    baseFee: (packed >> 64n) & ((1n << 96n) - 1n),
-    ethPerFeeAsset: packed >> 160n,
-  };
 }
 
 // Mirrors `RelayLib.merkleRoot`: the tree is padded to a power of two, and a node past the live count is zero.

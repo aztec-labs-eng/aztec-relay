@@ -2,7 +2,6 @@ module.exports = {
   extensionsToTreatAsEsm: ['.ts'],
   testRegex: './src/.*\\.test\\.(js|mjs|ts)$',
   rootDir: './src',
-  testTimeout: 300000,
   transform: {
     '^.+\\.tsx?$': [
       '@swc/jest',

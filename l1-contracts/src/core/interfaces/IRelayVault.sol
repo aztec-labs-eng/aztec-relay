@@ -12,9 +12,8 @@ interface IRelayVault {
   error AlreadyInitialized();
   error NotInitialized();
   error CalldataMismatch(uint256 index);
-  error GasLimitTooLow(uint256 index);
   error ReceiptNotFound(uint256 index);
-  error ReceiptAfterDeadline(uint256 index, uint256 time);
+  error ReceiptAfterDeadline(bytes32 requestId);
   error RefundTooEarly();
   error NothingToPush();
 
@@ -22,7 +21,7 @@ interface IRelayVault {
 
   function deposit(bytes32 _app, uint256 _amount) external;
 
-  function claim(address _relayer, ClaimItem[] calldata _items) external returns (uint256 total);
+  function claim(ClaimItem[] calldata _items) external returns (uint256 total);
 
   function executeAndClaim(ExecuteAndClaimItem[] calldata _items) external returns (uint256 total);
 

@@ -28,6 +28,7 @@ struct RelayCall {
   bytes prefix;
   bytes suffix;
   uint256 gasLimit;
+  uint64 deadline;
 }
 
 struct OutboxWitness {
@@ -39,7 +40,6 @@ struct OutboxWitness {
 
 struct ReceiptWitness {
   bytes32 receiptsRoot;
-  uint256 gasLimit;
   uint256 gasUsed;
   uint256 leafIndex;
   bytes32[] path;

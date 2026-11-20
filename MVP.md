@@ -7,6 +7,8 @@ refunded to the app's L2 balance.
 The [Relayers design doc](https://claude.ai/artifact/PytTSTQLjR1FCdRuoUZvnh) is the core description of the system.
 Only the part of it that this file scopes is implemented, not the whole design.
 
+The goal is simplicity and excessive-abstractions-free code.
+
 ## Scope
 
 | Component | In the MVP | Deferred |
@@ -15,7 +17,7 @@ Only the part of it that this file scopes is implemented, not the whole design.
 | `RelayExecutor` | `executeBatch`, which reverts when any call fails; one receipt root per batch; pricing from `block.basefee` and `getEthPerFeeAsset`; `gasUsed` floored at zero | Paying the relayer for a reverted call, proposer gating |
 | `RelayVault` | `deposit`, batched `claim`, `refund`, `pushRemainder`, and `initialize(ledger)`, set once | `withdraw` |
 | `relay-lib` (TS) | Calldata packing, request id, credit content, payload decoder | |
-| `relayer` | A proof of concept: discover, verify, wait, simulate, execute and claim, with its state in memory | State that survives a restart, Flashbots Protect (testnet uses the public mempool), URL fetching |
+| `relayer` | A proof of concept: discover, verify, wait, simulate, execute and claim, with its state in memory | State that survives a restart, Flashbots Protect, URL fetching |
 | `end-to-end` | The tests below | |
 
 Out of the MVP: latency tips, ERC20 balance preconditions, the HTTP endpoint, the `UniversalRelayPool`, the
@@ -39,27 +41,6 @@ balance.
   reaches blobs, so it costs no DA gas.
 - The relayer watches for the marker, fetches the tx from a node, and decodes the payload from the arguments of the
   enqueued public call, as oxide's relayer does. The layout is in `engineering-design-docs/request-encoding.md`.
-
-## Changes to the current interfaces
-
-1. **The executor does not check the Outbox message.** `outboxMessage` becomes a hint in the L2 payload only, like
-   the `MessageInOutbox` condition of oxide's Broadcaster. The relayer waits for the proof off-chain.
-   - It is safe in v1: the relayer is never paid for a reverted call, and `executeBatch` reverts as a whole, so
-     Flashbots Protect drops the transaction on mainnet. The portal checks the message again when it consumes it, so
-     the 14k-gas check only buys an earlier failure.
-   - `RelayRequest` and `RelayCall` lose `outboxMessage` and its witness. The receipt binds
-     `(requestId, target, prefixHash, gasLimit)`.
-2. **One calldata tier, 512 B.** It covers an exit (about 100 B) and a sweep. The 2 KB tier comes when a target needs
-   it.
-3. **No `withdraw` yet**, on either layer. Apps recover their change with `pushRemainder`.
-4. **The marker stays empty.** Apps store their own requests, which they need for a refund. The e2e tests do this.
-5. **`RelayVault.initialize(ledger)` is added.** The ledger's L2 address depends on the vault's address, and the
-   vault needs the ledger's, so one side is set after deployment. Deployment order: executor, vault, ledger, then
-   `initialize`.
-6. **No `createdAt`.** A request has no creation time, and `claim` checks only that the receipt time is not after
-   the deadline. The receipt binds the request id, so the lower bound only stopped a requester from running its own
-   request before sending it, which gains nothing. A pruned checkpoint can then no longer move the creation time
-   past the receipt.
 
 ## Relayer architecture
 
@@ -113,7 +94,6 @@ No docs are written: no NatSpec, TSDoc or Noir doc comments.
 4. **Deployment helpers and the e2e harness**, with anvil and an Aztec node per suite, as in oxide. The test code acts
    as the relayer, and every test passes.
 5. **The `relayer` service**, which replaces the test code as the relayer. Every test still passes.
-6. **Deployment to testnet.**
 
 ## Risks to check first
 
@@ -124,5 +104,3 @@ No docs are written: no NatSpec, TSDoc or Noir doc comments.
   root as arguments, and both exist only after the execution. A multicall must take them from the simulation, and it
   reverts when the mined call uses different gas, for example when the exit recipient gets its first tokens in
   between. A function that executes and claims in one call avoids this. This has to be decided in milestone 2.
-- **`getEthPerFeeAsset` on testnet.** The design doc says that the oracle does not work on Sepolia, so the testnet
-  vault needs a fallback price. This has to be decided before milestone 6.

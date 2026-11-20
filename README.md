@@ -16,7 +16,7 @@ The flow is:
 
 1. The app deposits AZTEC in the `RelayVault`.
 2. The vault credits the app in the `RelayLedger` through the Inbox.
-3. The app requests a relay, usually from its FPC.
+3. The app requests a relay.
 4. The `RelayLedger` debits the app by the maximum cost of the request, and sends the request message.
 5. A relayer runs the request through the `RelayExecutor` when a checkpoint includes the request and its precondition is true. A sweep does not wait for a proof. An exit waits for a proof.
 6. When a proof covers the request, the relayer claims a batch of executions. The vault pays the relayer and keeps the change for the app.
@@ -26,14 +26,14 @@ The vault consumes the request message in the Outbox, and a message can be consu
 
 ## Status
 
-Scaffold. The build, test and CI setup works, and the contracts and packages are still empty.
+Interfaces only. The Solidity interfaces compile. The Noir functions have empty bodies, so the Noir packages do not compile until they are implemented.
 
 ## Layout
 
 | Directory | What it holds |
 | --- | --- |
 | `l1-contracts/` | Foundry project. `RelayVault` and `RelayExecutor` in `src/core/`. |
-| `noir-projects/` | `relay_ledger_contract` (the `RelayLedger`), `relay_lib` (types and hashes shared with L1), and `sponsor_fpc_test_contract` (an app FPC for tests). |
+| `noir-projects/` | `relay_ledger_contract` (the `RelayLedger`) and `relay_lib` (types and hashes shared with L1). |
 | `yarn-project/` | `relay-lib` (encoding, hashing, pricing), `l1-contracts` (generated ABIs), `noir-contracts.js` (generated L2 bindings), `relayer`, `end-to-end`. |
 | `engineering-design-docs/` | Index of the design docs, and the request encoding. |
 

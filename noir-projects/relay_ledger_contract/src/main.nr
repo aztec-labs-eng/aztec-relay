@@ -31,6 +31,11 @@ pub contract RelayLedger {
         balance.write(balance.read() + amount);
     }
 
+    // TODO: Replace the 17-field size with the sizes the zk.money currently broadcasts through Broadcaster.nr: 67 fields
+    // (2,077 bytes, `broadcast_l1_operation_2k`), 133 fields (4,123 bytes, `_4k`) and two operations of 67 fields in one
+    // call (`_pair_2k`, since a sponsored tx carries at most 5 calls).
+    // TODO: With the new design we don't need the `_pair_2k` functions as that is only used as we broadcast one l1 op
+    // for multiple tokens
     #[external("private")]
     fn request_relay_17_fields(
         target: EthAddress,
@@ -69,6 +74,8 @@ pub contract RelayLedger {
             deadline as Field,
             salt,
         ];
+        // Free DA hack: Append the payload and calldata to the args while `_request_relay` doesn't read them (no extra
+        // args hashing) and have the relayers read the data from the tx object.
         let debit = RelayLedger::at(self.address)._request_relay(request.app, request.max_cost());
         self.context.call_public_function(
             self.address,

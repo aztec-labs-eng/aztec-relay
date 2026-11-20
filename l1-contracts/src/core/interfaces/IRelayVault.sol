@@ -8,16 +8,11 @@ interface IRelayVault {
   event Claimed(bytes32 indexed requestId, address indexed relayer, uint256 payment);
   event Refunded(bytes32 indexed requestId, uint256 amount);
 
-  error NotDeployer();
-  error AlreadyInitialized();
-  error NotInitialized();
   error CalldataMismatch(uint256 index);
   error ReceiptNotFound(uint256 index);
   error ReceiptAfterDeadline(bytes32 requestId);
   error RefundTooEarly();
   error NothingToPush();
-
-  function initialize(bytes32 _ledger) external;
 
   function deposit(bytes32 _app, uint256 _amount) external;
 
@@ -28,8 +23,6 @@ interface IRelayVault {
   function refund(RelayRequest calldata _request, OutboxWitness calldata _witness) external;
 
   function pushRemainder(bytes32 _app) external;
-
-  function ledger() external view returns (bytes32);
 
   function remainders(bytes32 _app) external view returns (uint256);
 }

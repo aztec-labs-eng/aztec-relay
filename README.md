@@ -35,7 +35,6 @@ The MVP of [MVP.md](./MVP.md) is implemented, and its e2e tests pass on a local 
 | `l1-contracts/` | Foundry project. `RelayVault` and `RelayExecutor` in `src/core/`. |
 | `noir-projects/` | `relay_ledger_contract` (the `RelayLedger`) and `relay_lib` (types and hashes shared with L1). |
 | `yarn-project/` | `relay-lib` (encoding, hashing, pricing), `l1-contracts` (generated ABIs), `noir-contracts.js` (generated L2 bindings), `relayer`, `end-to-end`. |
-| `engineering-design-docs/` | Index of the design docs, and the request encoding. |
 
 ## Development
 

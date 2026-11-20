@@ -13,9 +13,9 @@ The goal is simplicity and excessive-abstractions-free code.
 
 | Component | In the MVP | Deferred |
 | --- | --- | --- |
-| `RelayLedger` | `credit`; `request_relay` with one 512 B tier, where the ledger hashes the calldata, nullifies the request id, sends the L2-to-L1 message and emits the marker; the public halves `_credit` and `_request_relay`; `balance_of` | `withdraw`, the 2 KB tier |
+| `RelayLedger` | `credit`; `request_relay` with one tier of 17 calldata fields (527 B), where the ledger hashes the calldata, nullifies the request id, sends the L2-to-L1 message and emits the marker; the public halves `_credit` and `_request_relay`; `balance_of` | `withdraw`, a larger tier |
 | `RelayExecutor` | `executeBatch`, which reverts when any call fails; one receipt root per batch; pricing from `block.basefee` and `getEthPerFeeAsset`; `gasUsed` floored at zero | Paying the relayer for a reverted call, proposer gating |
-| `RelayVault` | `deposit`, batched `claim`, `refund`, `pushRemainder`, and `initialize(ledger)`, set once | `withdraw` |
+| `RelayVault` | `deposit`, batched `claim`, `refund` and `pushRemainder`; the ledger's address is a constructor argument | `withdraw` |
 | `relay-lib` (TS) | Calldata packing, request id, credit content, payload decoder | |
 | `relayer` | A proof of concept: discover, verify, wait, simulate, execute and claim, with its state in memory | State that survives a restart, Flashbots Protect, URL fetching |
 | `end-to-end` | The tests below | |
@@ -40,7 +40,7 @@ balance.
 - The payload stays in the tx object, which nodes serve from the checkpoint until the tx is finalized. It never
   reaches blobs, so it costs no DA gas.
 - The relayer watches for the marker, fetches the tx from a node, and decodes the payload from the arguments of the
-  enqueued public call, as oxide's relayer does. The layout is in `engineering-design-docs/request-encoding.md`.
+  enqueued public call, as oxide's relayer does. The layout is in `decodeRelayRequests` of `relay-lib`.
 
 ## Relayer architecture
 

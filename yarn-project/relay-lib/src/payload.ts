@@ -5,7 +5,7 @@ import type { Tx } from '@aztec-labs/stdlib/tx';
 
 import { type Address, type Hex, bytesToHex, hexToBytes } from 'viem';
 
-import { RELAY_CALLDATA_FIELDS_512, packCalldata, unpackCalldata } from './calldata.js';
+import { RELAY_CALLDATA_FIELDS, packCalldata, unpackCalldata } from './calldata.js';
 import { type RelayRequest, computeCalldataHash } from './request.js';
 
 const DEBIT_FIELDS = 2;
@@ -59,7 +59,7 @@ export function toRequestRelayArgs(
 
 // The caller must still check each request against the L2-to-L1 messages of the tx.
 export function decodeRelayRequests(tx: Tx, ledger: AztecAddress, debitSelector: FunctionSelector): DecodedRequest[] {
-  const length = 1 + DEBIT_FIELDS + RELAY_PAYLOAD_FIELDS + RELAY_CALLDATA_FIELDS_512;
+  const length = 1 + DEBIT_FIELDS + RELAY_PAYLOAD_FIELDS + RELAY_CALLDATA_FIELDS;
   const requests: DecodedRequest[] = [];
   for (const { request, calldata: values } of tx.getPublicCallRequestsWithCalldata()) {
     if (

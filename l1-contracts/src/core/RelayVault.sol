@@ -31,12 +31,11 @@ contract RelayVault is IRelayVault {
   IRelayExecutor public immutable EXECUTOR;
   uint256 public immutable VERSION;
   uint256 public immutable CLAIM_WINDOW;
-  address public immutable DEPLOYER;
+  bytes32 public immutable LEDGER;
 
-  bytes32 public ledger;
   mapping(bytes32 app => uint256 amount) public remainders;
 
-  constructor(IRelayExecutor _executor, uint256 _claimWindow) {
+  constructor(IRelayExecutor _executor, bytes32 _ledger, uint256 _claimWindow) {
     IRollup rollup = _executor.ROLLUP();
     AZTEC = rollup.getFeeAsset();
     INBOX = rollup.getInbox();
@@ -44,13 +43,7 @@ contract RelayVault is IRelayVault {
     VERSION = rollup.getVersion();
     EXECUTOR = _executor;
     CLAIM_WINDOW = _claimWindow;
-    DEPLOYER = msg.sender;
-  }
-
-  function initialize(bytes32 _ledger) external {
-    require(msg.sender == DEPLOYER, NotDeployer());
-    require(ledger == bytes32(0), AlreadyInitialized());
-    ledger = _ledger;
+    LEDGER = _ledger;
   }
 
   function deposit(bytes32 _app, uint256 _amount) external {
@@ -122,7 +115,7 @@ contract RelayVault is IRelayVault {
   function _consume(bytes32 _requestId, OutboxWitness calldata _witness) internal {
     OUTBOX.consume(
       DataStructures.L2ToL1Msg({
-        sender: DataStructures.L2Actor(ledger, VERSION),
+        sender: DataStructures.L2Actor(LEDGER, VERSION),
         recipient: DataStructures.L1Actor(address(this), block.chainid),
         content: _requestId
       }),
@@ -134,9 +127,8 @@ contract RelayVault is IRelayVault {
   }
 
   function _credit(bytes32 _app, uint256 _amount) internal {
-    require(ledger != bytes32(0), NotInitialized());
     (bytes32 messageHash, uint256 messageIndex) = INBOX.sendL2Message(
-      DataStructures.L2Actor(ledger, VERSION), RelayLib.creditContent(_app, _amount), ZERO_SECRET_HASH
+      DataStructures.L2Actor(LEDGER, VERSION), RelayLib.creditContent(_app, _amount), ZERO_SECRET_HASH
     );
     emit Credited(_app, _amount, messageHash, messageIndex);
   }

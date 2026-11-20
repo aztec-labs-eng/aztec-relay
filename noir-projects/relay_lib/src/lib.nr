@@ -5,7 +5,7 @@ use aztec::protocol::{
     utils::field::field_from_bytes_32_trunc,
 };
 
-pub global RELAY_CALLDATA_FIELDS_512: u32 = 17;
+pub global RELAY_CALLDATA_FIELDS: u32 = 17;
 pub global RELAY_PAYLOAD_FIELDS: u32 = 8;
 
 global BYTES_PER_FIELD: u32 = 31;

@@ -8,7 +8,7 @@ pub contract RelayLedger {
         protocol::{address::{AztecAddress, EthAddress}, traits::ToField},
         state_vars::{Map, PublicMutable},
     };
-    use relay_lib::{credit_content, hash_calldata, RELAY_CALLDATA_FIELDS_512, RELAY_PAYLOAD_FIELDS, RelayRequest};
+    use relay_lib::{credit_content, hash_calldata, RELAY_CALLDATA_FIELDS, RELAY_PAYLOAD_FIELDS, RelayRequest};
 
     #[event]
     struct RelayRequested {}
@@ -32,10 +32,10 @@ pub contract RelayLedger {
     }
 
     #[external("private")]
-    fn request_relay_512(
+    fn request_relay_17_fields(
         target: EthAddress,
         calldata_len: u32,
-        calldata: [Field; RELAY_CALLDATA_FIELDS_512],
+        calldata: [Field; RELAY_CALLDATA_FIELDS],
         outbox_message: Field,
         gas: u64,
         max_aztec_per_gas: u128,

@@ -2,11 +2,10 @@
 
 ## Design documentation
 
-The index for design documentation is [engineering-design-docs/README.md](./engineering-design-docs/README.md).
-For design tasks, use the index to select the applicable document, then read only the applicable sections.
+The design is in the [Relayers design doc](https://claude.ai/artifact/PytTSTQLjR1FCdRuoUZvnh). [MVP.md](./MVP.md)
+scopes the part of it that is implemented.
 For implementation tasks, read the code, not the design documents, unless the plan or task cites a document.
 The code is authoritative. When a design document conflicts with the code, follow the code and report the mismatch.
-When you add, remove, or rename a design document, update the index in the same change.
 
 ## Agent guidance
 
@@ -21,7 +20,7 @@ Treat `AGENTS.md` as the canonical guidance file. Update it instead of `CLAUDE.m
   `noir-contracts.js` (generated L2 bindings), `relayer`, `end-to-end`.
 
 A request is hashed in Noir, decoded in Solidity and rebuilt in TypeScript. A change to its encoding changes all
-three in the same change, and `engineering-design-docs/request-encoding.md` with them.
+three in the same change.
 
 ## Development commands
 

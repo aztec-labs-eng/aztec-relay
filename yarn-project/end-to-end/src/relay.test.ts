@@ -192,7 +192,7 @@ describe('relay', () => {
     const relayerBalance = await t.aztecBalance(t.relayerAddress);
     const { receipt } = await new BatchCall(wallet, [
       bridge.methods.exit_to_l1_private(token.address, recipient, EXIT_AMOUNT, EthAddress.ZERO, nonce),
-      t.ledger.methods.request_relay_512(...toRequestRelayArgs(params)),
+      t.ledger.methods.request_relay_17_fields(...toRequestRelayArgs(params)),
     ]).send({ from: t.app, authWitnesses: [authwit] });
 
     // The exit needs its message in the Outbox, so the relayer waits for the proof.
@@ -310,7 +310,7 @@ describe('relay', () => {
 
     // The tx is mined with its public part reverted, which drops the request message of its private part.
     const { receipt } = await t.ledger.methods
-      .request_relay_512(...toRequestRelayArgs({ ...params, salt: randomField() }))
+      .request_relay_17_fields(...toRequestRelayArgs({ ...params, salt: randomField() }))
       .send({ from: t.app, wait: { dontThrowOnRevert: true } });
     expect(receipt.hasExecutionReverted()).toBe(true);
     const effect = await t.context.aztecNode.getTxEffect(receipt.txHash);

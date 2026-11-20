@@ -35,7 +35,16 @@ import {
 } from '@aztec-relay/relay-lib';
 import { Relayer } from '@aztec-relay/relayer';
 
-import { type Address, type Hex, type TransactionReceipt, erc20Abi, maxUint256, parseEventLogs } from 'viem';
+import {
+  type Address,
+  type Hex,
+  type TransactionReceipt,
+  erc20Abi,
+  getContractAddress,
+  isAddressEqual,
+  maxUint256,
+  parseEventLogs,
+} from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 
 // Anvil accounts 0 and 2 belong to the sequencer and the prover.
@@ -92,22 +101,28 @@ export class RelaySetup {
     const executor = await deploy(RelayExecutorAbi, RelayExecutorBytecode, [
       l1ContractAddresses.rollupAddress.toString(),
     ]);
-    const vault = await deploy(RelayVaultAbi, RelayVaultBytecode, [executor, CLAIM_WINDOW]);
     const sweeper = await deploy(MockSweeperAbi, MockSweeperBytecode);
 
-    // The ledger's address commits to the vault, and the vault learns the ledger's address afterwards.
-    const { contract: ledger } = await RelayLedgerContract.deploy(context.wallet, {
+    // The ledger's address commits to the vault's, and the vault's constructor takes the ledger's. So both addresses
+    // are computed first: the vault's from the deployer's nonce, the ledger's from its deployment.
+    const vault = getContractAddress({
+      from: l1.account.address,
+      nonce: BigInt(await l1.getTransactionCount({ address: l1.account.address })),
+    });
+    const ledgerDeployment = RelayLedgerContract.deploy(context.wallet, {
       immutablesHash: EthAddress.fromString(vault).toField(),
-    }).send({ from: app });
+      deployer: app,
+    });
+    const ledgerAddress = await ledgerDeployment.getAddress();
+    const deployed = await deploy(RelayVaultAbi, RelayVaultBytecode, [
+      executor,
+      ledgerAddress.toString(),
+      CLAIM_WINDOW,
+    ]);
+    expect(isAddressEqual(deployed, vault)).toBe(true);
+    const { contract: ledger } = await ledgerDeployment.send({ from: app });
+    expect(ledger.address).toEqual(ledgerAddress);
     const write = (hash: Hex) => mined(l1, hash);
-    await write(
-      await l1.writeContract({
-        address: vault,
-        abi: RelayVaultAbi,
-        functionName: 'initialize',
-        args: [ledger.address.toString()],
-      }),
-    );
 
     const aztec = l1ContractAddresses.feeJuiceAddress.toString();
     const handler = l1ContractAddresses.feeAssetHandlerAddress!.toString();
@@ -219,7 +234,7 @@ export class RelaySetup {
 
   async requestRelay(params: RelayRequestParams): Promise<SentRequest> {
     const { receipt } = await this.ledger.methods
-      .request_relay_512(...toRequestRelayArgs(params))
+      .request_relay_17_fields(...toRequestRelayArgs(params))
       .send({ from: this.app });
     const request = toRelayRequest(this.app, params);
     return { params, request, id: computeRequestId(request), receipt };

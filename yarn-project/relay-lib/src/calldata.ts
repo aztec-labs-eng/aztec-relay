@@ -1,15 +1,15 @@
 import { Fr } from '@aztec-labs/aztec.js/fields';
 
 const BYTES_PER_FIELD = 31;
-export const RELAY_CALLDATA_FIELDS_512 = 17;
+export const RELAY_CALLDATA_FIELDS = 17;
 
 export function packCalldata(calldata: Buffer): Fr[] {
-  const capacity = RELAY_CALLDATA_FIELDS_512 * BYTES_PER_FIELD;
+  const capacity = RELAY_CALLDATA_FIELDS * BYTES_PER_FIELD;
   if (calldata.length > capacity) {
     throw new Error(`Relay calldata is ${calldata.length} bytes (max ${capacity}).`);
   }
   const padded = Buffer.concat([calldata, Buffer.alloc(capacity - calldata.length)]);
-  return Array.from({ length: RELAY_CALLDATA_FIELDS_512 }, (_, i) =>
+  return Array.from({ length: RELAY_CALLDATA_FIELDS }, (_, i) =>
     Fr.fromBuffer(Buffer.concat([Buffer.alloc(1), padded.subarray(i * BYTES_PER_FIELD, (i + 1) * BYTES_PER_FIELD)])),
   );
 }

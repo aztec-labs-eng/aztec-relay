@@ -1,0 +1,327 @@
+import { OutboxAbi, TestERC20Abi, TestERC20Bytecode, TokenPortalAbi } from '@aztec-foundation/l1-artifacts';
+import { EthAddress } from '@aztec-labs/aztec.js/addresses';
+import { BatchCall } from '@aztec-labs/aztec.js/contracts';
+import { Fr } from '@aztec-labs/aztec.js/fields';
+import { mintTokensToPrivate } from '@aztec-labs/end-to-end/fixtures/token_utils.js';
+import { deployAndInitializeTokenAndBridgeContracts } from '@aztec-labs/end-to-end/fixtures/utils.js';
+import { deployL1Contract } from '@aztec-labs/ethereum/deploy-l1-contract';
+import { sha256ToField } from '@aztec-labs/foundation/crypto/sha256';
+import { retryUntil } from '@aztec-labs/foundation/retry';
+import { sleep } from '@aztec-labs/foundation/sleep';
+import { computeL2ToL1MessageHash } from '@aztec-labs/stdlib/hash';
+
+import { MockSweeperAbi, RelayExecutorAbi, RelayVaultAbi } from '@aztec-relay/l1-contracts';
+import {
+  type RelayRequestParams,
+  gasPayment,
+  maxCost,
+  maxGasPayment,
+  receiptLeaf,
+  receiptTree,
+  toRequestRelayArgs,
+} from '@aztec-relay/relay-lib';
+import type { Relayer } from '@aztec-relay/relayer';
+
+import { randomBytes } from 'node:crypto';
+import { encodeFunctionData, parseEventLogs, slice, toFunctionSelector, toHex, zeroHash } from 'viem';
+
+import { CLAIM_WINDOW, RelaySetup, type SentRequest } from './test_utils/relay_setup.js';
+
+const DEPOSIT = 200n * 10n ** 18n;
+// Covers what the gas payment does not: the relayer's overhead around the call, and its priority fee.
+const TIP = 50n * 10n ** 18n;
+const SWEEP_GAS = 100_000n;
+const EXIT_GAS = 300_000n;
+const EXIT_AMOUNT = 1000n;
+
+describe('relay', () => {
+  let t: RelaySetup;
+  let relayer: Relayer | undefined;
+
+  beforeAll(async () => {
+    t = await RelaySetup.create();
+  });
+
+  afterAll(async () => {
+    await t.teardown();
+  });
+
+  beforeEach(async () => {
+    await t.deposit(DEPOSIT);
+  });
+
+  afterEach(async () => {
+    await relayer?.stop();
+    relayer = undefined;
+  });
+
+  const randomField = () => Fr.random().toString();
+
+  // A request for the mock sweeper, with no Outbox message, that pays more than it costs to run.
+  const sweepParams = async (overrides: Partial<RelayRequestParams> = {}): Promise<RelayRequestParams> => ({
+    target: t.sweeper,
+    calldata: encodeFunctionData({ abi: MockSweeperAbi, functionName: 'sweep', args: [toHex(randomBytes(32))] }),
+    outboxMessage: zeroHash,
+    gas: SWEEP_GAS,
+    maxAztecPerGas: 2n * (await t.aztecPerGas()),
+    tip: TIP,
+    deadline: (await t.l1Time()) + 600n,
+    salt: randomField(),
+    ...overrides,
+  });
+
+  const isSwept = (params: RelayRequestParams) =>
+    t.l1.readContract({
+      address: t.sweeper,
+      abi: MockSweeperAbi,
+      functionName: 'swept',
+      args: [slice(params.calldata, 4)],
+    });
+
+  const refund = async (sent: SentRequest) =>
+    ({
+      address: t.vault,
+      abi: [...RelayVaultAbi, ...OutboxAbi],
+      functionName: 'refund',
+      args: [sent.request, await t.outboxWitness(sent.receipt.txHash, sent.id)],
+    }) as const;
+
+  it('sweep', async () => {
+    relayer = t.startRelayer();
+    const relayerBalance = await t.aztecBalance(t.relayerAddress);
+    const remainder = await t.remainder();
+
+    const sent = await t.requestRelay(await sweepParams());
+
+    // The relayer runs the request once its checkpoint is on L1, before any proof.
+    await retryUntil(() => isSwept(sent.params), 'request executed', 60, 0.5);
+    expect(await t.context.aztecNode.getBlockNumber('proven')).toBeLessThan(sent.receipt.blockNumber!);
+    expect(await t.aztecBalance(t.relayerAddress)).toEqual(relayerBalance);
+
+    await t.prove(sent.receipt);
+    await retryUntil(async () => (await t.aztecBalance(t.relayerAddress)) > relayerBalance, 'claimed', 60, 0.5);
+
+    const [executed] = await t.l1.getContractEvents({
+      address: t.executor,
+      abi: RelayExecutorAbi,
+      eventName: 'CallExecuted',
+      args: { requestId: sent.id },
+      fromBlock: 0n,
+    });
+    const { baseFeePerGas } = await t.l1.getBlock({ blockNumber: executed.blockNumber });
+    const gasCost = gasPayment(
+      sent.request,
+      executed.args.gasUsed!,
+      baseFeePerGas!,
+      await t.ethPerFeeAsset(executed.blockNumber),
+    );
+    expect(gasCost).toBeGreaterThan(0n);
+    expect(gasCost).toBeLessThan(maxGasPayment(sent.request));
+    expect(await t.aztecBalance(t.relayerAddress)).toEqual(relayerBalance + gasCost + sent.request.tip);
+    expect(await t.remainder()).toEqual(remainder + maxGasPayment(sent.request) - gasCost);
+  });
+
+  it('exit', async () => {
+    const { wallet, deployL1ContractsValues } = t.context;
+    const { address: underlying } = await deployL1Contract(t.l1, TestERC20Abi, TestERC20Bytecode, [
+      'Underlying',
+      'UND',
+      t.l1.account.address,
+    ]);
+    const { token, bridge, tokenPortalAddress } = await deployAndInitializeTokenAndBridgeContracts(
+      wallet,
+      t.l1,
+      deployL1ContractsValues.l1ContractAddresses.registryAddress,
+      t.app,
+      underlying,
+    );
+    const portal = tokenPortalAddress.toString();
+    await t.sendL1(
+      await t.l1.writeContract({
+        address: underlying.toString(),
+        abi: TestERC20Abi,
+        functionName: 'mint',
+        args: [portal, EXIT_AMOUNT],
+      }),
+    );
+    await mintTokensToPrivate(token, t.app, t.app, EXIT_AMOUNT);
+    const recipient = EthAddress.random();
+    const recipientBalance = () =>
+      t.l1.readContract({
+        address: underlying.toString(),
+        abi: TestERC20Abi,
+        functionName: 'balanceOf',
+        args: [recipient.toString()],
+      });
+
+    // The exit and the request for its relay go in one tx. The request carries the calldata of `withdraw` up to the
+    // Outbox witness, and the Outbox leaf of the exit message.
+    const nonce = Fr.random();
+    const authwit = await wallet.createAuthWit(t.app, {
+      caller: bridge.address,
+      action: token.methods.burn_private(t.app, EXIT_AMOUNT, nonce),
+    });
+    const exitLeaf = computeL2ToL1MessageHash({
+      l2Sender: bridge.address,
+      l1Recipient: tokenPortalAddress,
+      content: sha256ToField([
+        Buffer.from(toFunctionSelector('withdraw(address,uint256,address)').slice(2), 'hex'),
+        recipient.toBuffer32(),
+        new Fr(EXIT_AMOUNT).toBuffer(),
+        EthAddress.ZERO.toBuffer32(),
+      ]),
+      rollupVersion: new Fr(t.domain.rollupVersion),
+      chainId: new Fr(t.domain.chainId),
+    });
+    const withdraw = encodeFunctionData({
+      abi: TokenPortalAbi,
+      functionName: 'withdraw',
+      args: [recipient.toString(), EXIT_AMOUNT, false, 0n, 0n, 0n, []],
+    });
+    const params: RelayRequestParams = {
+      target: portal,
+      calldata: slice(withdraw, 0, 4 + 3 * 32),
+      outboxMessage: exitLeaf.toString(),
+      gas: EXIT_GAS,
+      maxAztecPerGas: 2n * (await t.aztecPerGas()),
+      tip: TIP,
+      deadline: (await t.l1Time()) + 600n,
+      salt: randomField(),
+    };
+
+    relayer = t.startRelayer();
+    const relayerBalance = await t.aztecBalance(t.relayerAddress);
+    const { receipt } = await new BatchCall(wallet, [
+      bridge.methods.exit_to_l1_private(token.address, recipient, EXIT_AMOUNT, EthAddress.ZERO, nonce),
+      t.ledger.methods.request_relay_512(...toRequestRelayArgs(params)),
+    ]).send({ from: t.app, authWitnesses: [authwit] });
+
+    // The exit needs its message in the Outbox, so the relayer waits for the proof.
+    await sleep(3000);
+    expect(await recipientBalance()).toEqual(0n);
+
+    await t.prove(receipt);
+    await retryUntil(async () => (await recipientBalance()) === EXIT_AMOUNT, 'exit executed', 60, 0.5);
+
+    // One L1 transaction ran the exit and paid the relayer.
+    const [claimed] = await t.l1.getContractEvents({
+      address: t.vault,
+      abi: RelayVaultAbi,
+      eventName: 'Claimed',
+      args: { relayer: t.relayerAddress },
+      fromBlock: (await t.l1.getBlockNumber()) - 5n,
+    });
+    const claimReceipt = await t.l1.getTransactionReceipt({ hash: claimed.transactionHash });
+    expect(parseEventLogs({ abi: RelayExecutorAbi, eventName: 'CallExecuted', logs: claimReceipt.logs })).toHaveLength(
+      1,
+    );
+    expect(await t.aztecBalance(t.relayerAddress)).toEqual(relayerBalance + claimed.args.payment!);
+    expect(claimed.args.payment!).toBeGreaterThan(TIP);
+  });
+
+  it('refund', async () => {
+    const balance = await t.ledgerBalance();
+    const remainder = await t.remainder();
+
+    // No relayer runs.
+    const sent = await t.requestRelay(await sweepParams());
+    expect(await t.ledgerBalance()).toEqual(balance - maxCost(sent.request));
+    await t.prove(sent.receipt);
+
+    await expect(t.l1.simulateContract(await refund(sent))).rejects.toThrow(/RefundTooEarly/);
+    await t.warpL1To(sent.request.deadline + CLAIM_WINDOW + 1n);
+    await t.sendL1(await t.l1.writeContract(await refund(sent)));
+    expect(await t.remainder()).toEqual(remainder + maxCost(sent.request));
+
+    const pushed = await t.sendL1(
+      await t.l1.writeContract({
+        address: t.vault,
+        abi: RelayVaultAbi,
+        functionName: 'pushRemainder',
+        args: [t.app.toString()],
+      }),
+    );
+    await t.credit(pushed);
+    expect(await t.remainder()).toEqual(0n);
+    expect(await t.ledgerBalance()).toEqual(balance + remainder);
+    expect(await isSwept(sent.params)).toBe(false);
+  });
+
+  it('paid or refunded', async () => {
+    // The test is the relayer here: it runs two requests in one batch, and claims only the first.
+    const sent = [await t.requestRelay(await sweepParams()), await t.requestRelay(await sweepParams())];
+    const executed = await t.sendL1(
+      await t.l1.writeContract({
+        address: t.executor,
+        abi: RelayExecutorAbi,
+        functionName: 'executeBatch',
+        args: [
+          sent.map(({ id, request, params }) => ({
+            requestId: id,
+            target: request.target,
+            prefix: params.calldata,
+            suffix: '0x' as const,
+            gasLimit: request.gas,
+          })),
+        ],
+      }),
+    );
+    const gasUsed = parseEventLogs({ abi: RelayExecutorAbi, eventName: 'CallExecuted', logs: executed.logs }).map(
+      log => log.args.gasUsed,
+    );
+    const { root, paths } = receiptTree(
+      sent.map(({ id, request }, i) => receiptLeaf(id, request.target, request.calldataHash, request.gas, gasUsed[i])),
+    );
+    await t.prove(sent[1].receipt);
+    const claim = async (i: number) =>
+      ({
+        address: t.vault,
+        abi: [...RelayVaultAbi, ...OutboxAbi],
+        functionName: 'claim',
+        args: [
+          t.l1.account.address,
+          [
+            {
+              request: sent[i].request,
+              outbox: await t.outboxWitness(sent[i].receipt.txHash, sent[i].id),
+              receipt: {
+                receiptsRoot: root,
+                gasLimit: sent[i].request.gas,
+                gasUsed: gasUsed[i],
+                leafIndex: BigInt(i),
+                path: paths[i],
+              },
+            },
+          ],
+        ],
+      }) as const;
+
+    await t.sendL1(await t.l1.writeContract(await claim(0)));
+    await t.warpL1To(sent[1].request.deadline + CLAIM_WINDOW + 1n);
+    await expect(t.l1.simulateContract(await refund(sent[0]))).rejects.toThrow(/Outbox__AlreadyNullified/);
+
+    await t.sendL1(await t.l1.writeContract(await refund(sent[1])));
+    await expect(t.l1.simulateContract(await claim(1))).rejects.toThrow(/Outbox__AlreadyNullified/);
+  });
+
+  it('repeated salt', async () => {
+    const params = await sweepParams();
+    await t.requestRelay(params);
+    await expect(t.requestRelay(params)).rejects.toThrow(/nullifier/i);
+  });
+
+  it('insufficient balance', async () => {
+    const balance = await t.ledgerBalance();
+    const params = await sweepParams({ tip: balance });
+    await expect(t.requestRelay(params)).rejects.toThrow(/reverted/);
+
+    // The tx is mined with its public part reverted, which drops the request message of its private part.
+    const { receipt } = await t.ledger.methods
+      .request_relay_512(...toRequestRelayArgs({ ...params, salt: randomField() }))
+      .send({ from: t.app, wait: { dontThrowOnRevert: true } });
+    expect(receipt.hasExecutionReverted()).toBe(true);
+    const effect = await t.context.aztecNode.getTxEffect(receipt.txHash);
+    expect(effect!.data.l2ToL1Msgs).toEqual([]);
+    expect(await t.ledgerBalance()).toEqual(balance);
+  });
+});

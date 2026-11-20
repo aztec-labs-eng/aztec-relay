@@ -26,7 +26,7 @@ The vault consumes the request message in the Outbox, and a message can be consu
 
 ## Status
 
-Interfaces only. The Solidity interfaces compile. The Noir functions have empty bodies, so the Noir packages do not compile until they are implemented.
+The MVP of [MVP.md](./MVP.md) is implemented, and its e2e tests pass on a local network. No human has reviewed the contracts.
 
 ## Layout
 

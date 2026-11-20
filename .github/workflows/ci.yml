@@ -39,7 +39,7 @@ jobs:
       - run: ./noir-projects/bootstrap.sh test
 
   yarn-project:
-    name: full build + yarn-project format, lint, test
+    name: full build + yarn-project format, lint, test, e2e
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -54,3 +54,7 @@ jobs:
       - run: (cd yarn-project && ./bootstrap.sh format --check)
       - run: ./bootstrap.sh lint
       - run: (cd yarn-project && ./bootstrap.sh test)
+      - name: e2e tests
+        env:
+          LOG_LEVEL: warn
+        run: (cd yarn-project && yarn workspace @aztec-relay/end-to-end run test:e2e)

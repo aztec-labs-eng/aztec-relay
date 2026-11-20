@@ -2,6 +2,35 @@ use aztec::macros::aztec;
 
 #[aztec]
 pub contract RelayLedger {
+    use aztec::{
+        macros::{events::event, functions::{external, only_self, view}, storage::storage},
+        oracle::get_contract_instance::get_contract_instance,
+        protocol::{address::{AztecAddress, EthAddress}, traits::ToField},
+        state_vars::{Map, PublicMutable},
+    };
+    use relay_lib::{credit_content, hash_calldata, RELAY_CALLDATA_FIELDS_512, RELAY_PAYLOAD_FIELDS, RelayRequest};
+
+    #[event]
+    struct RelayRequested {}
+
+    #[storage]
+    struct Storage<Context> {
+        balances: Map<AztecAddress, PublicMutable<u128, Context>, Context>,
+    }
+
+    #[external("private")]
+    fn credit(app: AztecAddress, amount: u128, message_leaf_index: Field) {
+        self.context.consume_l1_to_l2_message(credit_content(app, amount), [0], vault(self.address), message_leaf_index);
+        self.enqueue_self._credit(app, amount);
+    }
+
+    #[external("public")]
+    #[only_self]
+    fn _credit(app: AztecAddress, amount: u128) {
+        let balance = self.storage.balances.at(app);
+        balance.write(balance.read() + amount);
+    }
+
     #[external("private")]
     fn request_relay_512(
         target: EthAddress,
@@ -13,5 +42,57 @@ pub contract RelayLedger {
         tip: u128,
         deadline: u64,
         salt: Field,
-    ) -> Field {}
+    ) -> Field {
+        let request = RelayRequest {
+            app: self.msg_sender(),
+            target,
+            calldata_hash: hash_calldata(calldata, calldata_len),
+            gas,
+            max_aztec_per_gas,
+            tip,
+            deadline,
+            salt,
+        };
+        let request_id = request.id();
+        self.context.push_nullifier_unsafe(request_id);
+        self.context.message_portal(vault(self.address), request_id);
+
+        let payload: [Field; RELAY_PAYLOAD_FIELDS] = [
+            target.to_field(),
+            calldata_len as Field,
+            outbox_message,
+            gas as Field,
+            max_aztec_per_gas as Field,
+            tip as Field,
+            deadline as Field,
+            salt,
+        ];
+        let debit = RelayLedger::at(self.address)._request_relay(request.app, request.max_cost());
+        self.context.call_public_function(
+            self.address,
+            debit.selector,
+            debit.args.concat(payload).concat(calldata),
+            false,
+        );
+        request_id
+    }
+
+    #[external("public")]
+    #[only_self]
+    fn _request_relay(app: AztecAddress, max_cost: u128) {
+        let balance = self.storage.balances.at(app);
+        balance.write(balance.read() - max_cost);
+        self.emit(RelayRequested {});
+    }
+
+    #[external("public")]
+    #[view]
+    fn balance_of(app: AztecAddress) -> u128 {
+        self.storage.balances.at(app).read()
+    }
+
+    #[contract_library_method]
+    fn vault(ledger: AztecAddress) -> EthAddress {
+        EthAddress::from_field(get_contract_instance(ledger).immutables_hash)
+    }
 }

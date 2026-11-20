@@ -1,0 +1,23 @@
+{
+  "name": "@aztec-relay/noir-contracts.js",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "generate": "./scripts/generate-types.sh",
+    "build": "rm -rf dest artifacts src codegenCache.json && yarn generate && tsc -p tsconfig.json"
+  },
+  "exports": {
+    ".": "./dest/index.js",
+    "./artifacts/*": "./artifacts/*.json",
+    "./*": "./dest/*.js"
+  },
+  "dependencies": {
+    "@aztec-labs/aztec.js": "6.0.0"
+  },
+  "devDependencies": {
+    "@aztec-labs/builder": "6.0.0",
+    "@types/node": "^22.15.17",
+    "typescript": "^5.3.3"
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "name": "aztec-relay-l1-build-dependencies",
+  "private": true,
+  "packageManager": "yarn@4.5.2",
+  "version": "0.0.0",
+  "dependencies": {
+    "@aztec-foundation/l1-artifacts": "6.0.0"
+  }
+}

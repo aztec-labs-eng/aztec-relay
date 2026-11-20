@@ -26,7 +26,29 @@ The vault consumes the request message in the Outbox, and a message can be consu
 
 ## Status
 
-Design stage. There is no code yet.
+Scaffold. The build, test and CI setup works, and the contracts and packages are still empty.
+
+## Layout
+
+| Directory | What it holds |
+| --- | --- |
+| `l1-contracts/` | Foundry project. `RelayVault` and `RelayExecutor` in `src/core/`. |
+| `noir-projects/` | `relay_ledger_contract` (the `RelayLedger`), `relay_lib` (types and hashes shared with L1), and `sponsor_fpc_test_contract` (an app FPC for tests). |
+| `yarn-project/` | `relay-lib` (encoding, hashing, pricing), `l1-contracts` (generated ABIs), `noir-contracts.js` (generated L2 bindings), `relayer`, `end-to-end`. |
+| `engineering-design-docs/` | Index of the design docs, and the request encoding. |
+
+## Development
+
+Install the Aztec toolchain pinned in `aztec-toolchain.sh` with `aztec-up install 6.0.0 && aztec-up use 6.0.0`. You also need Node 24 with corepack, and GNU parallel.
+
+```sh
+./bootstrap.sh          # install, build noir → l1 → yarn
+./bootstrap.sh test     # noir, forge and jest tests
+./bootstrap.sh format --check
+./bootstrap.sh lint
+```
+
+[AGENTS.md](./AGENTS.md) lists the narrower commands for each layer.
 
 ## Design
 

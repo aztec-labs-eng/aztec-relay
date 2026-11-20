@@ -1,0 +1,41 @@
+{
+  "name": "aztec-relay-yarn-project",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "yarn@4.5.2",
+  "workspaces": [
+    "*"
+  ],
+  "scripts": {
+    "lint": "./bootstrap.sh lint",
+    "lint:fix": "./bootstrap.sh lint:fix"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.26.0",
+    "@trivago/prettier-plugin-sort-imports": "^5.2.2",
+    "eslint": "^9.26.0",
+    "eslint-config-prettier": "^10.1.5",
+    "eslint-import-resolver-typescript": "^3.5.5",
+    "eslint-plugin-import-x": "^4.6.1",
+    "eslint-plugin-no-only-tests": "^3.3.0",
+    "globals": "^16.1.0",
+    "prettier": "^3.5.3",
+    "typescript": "^5.3.3",
+    "typescript-eslint": "^8.32.1"
+  },
+  "resolutions": {
+    "@aztec-foundation/bb.js": "6.0.0",
+    "@aztec-foundation/l1-artifacts": "6.0.0",
+    "@aztec-labs/accounts": "6.0.0",
+    "@aztec-labs/aztec.js": "6.0.0",
+    "@aztec-labs/builder": "6.0.0",
+    "@aztec-labs/constants": "6.0.0",
+    "@aztec-labs/entrypoints": "6.0.0",
+    "@aztec-labs/ethereum": "6.0.0",
+    "@aztec-labs/foundation": "6.0.0",
+    "@aztec-labs/noir-protocol-circuits-types": "6.0.0",
+    "@aztec-labs/protocol-contracts": "6.0.0",
+    "@aztec-labs/stdlib": "6.0.0"
+  }
+}

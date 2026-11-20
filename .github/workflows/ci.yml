@@ -1,0 +1,56 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions: read-all
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  l1-contracts:
+    name: forge format + build + test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - name: Set up toolchain (node + aztec)
+        uses: ./.github/actions/setup-aztec-toolchain
+
+      - run: ./l1-contracts/bootstrap.sh deps
+      - run: ./l1-contracts/bootstrap.sh format --check
+      - run: ./l1-contracts/bootstrap.sh build
+      - run: ./l1-contracts/bootstrap.sh test
+
+  noir-projects:
+    name: noir format + test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - name: Set up toolchain (node + aztec)
+        uses: ./.github/actions/setup-aztec-toolchain
+
+      - run: ./noir-projects/bootstrap.sh format --check
+      - run: ./noir-projects/bootstrap.sh test
+
+  yarn-project:
+    name: full build + yarn-project format, lint, test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - name: Set up toolchain (node + aztec)
+        uses: ./.github/actions/setup-aztec-toolchain
+
+      - name: Install GNU parallel (noir-projects/bootstrap.sh)
+        run: sudo apt-get update && sudo apt-get install -y parallel
+
+      - run: ./bootstrap.sh build
+      - run: (cd yarn-project && ./bootstrap.sh format --check)
+      - run: ./bootstrap.sh lint
+      - run: (cd yarn-project && ./bootstrap.sh test)

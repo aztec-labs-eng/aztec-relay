@@ -1,0 +1,28 @@
+[profile.default]
+src = "src"
+out = "../dist/l1_contracts/artifacts"
+cache_path = ".cache"
+build_info = false
+solc = "0.8.30"
+evm_version = "osaka"
+optimizer = true
+# Matches aztec-packages l1-contracts, where the design doc's gas estimates were measured.
+optimizer_runs = 100
+auto_detect_solc = false
+# Append no metadata hash, so CREATE2 addresses depend on compiled code and compiler settings, not on comments,
+# file paths or remappings.
+bytecode_hash = "none"
+remappings = [
+  "@core/=src/core/",
+  "@aztec/=node_modules/@aztec-foundation/l1-artifacts/l1-contracts/src/",
+  "@oz/=node_modules/@aztec-foundation/l1-artifacts/l1-contracts/lib/openzeppelin-contracts/contracts/",
+  "@test/=test/",
+  "forge-std/=node_modules/@aztec-foundation/l1-artifacts/l1-contracts/lib/forge-std/src/"
+]
+
+[fmt]
+line_length = 120
+tab_width = 2
+wrap_comments = true
+number_underscore = "thousands"
+override_spacing = false

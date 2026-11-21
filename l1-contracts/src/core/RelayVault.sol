@@ -46,11 +46,13 @@ contract RelayVault is IRelayVault {
     LEDGER = _ledger;
   }
 
+  /// @notice Pulls the fee asset from the caller and credits it to the app's L2 balance.
   function deposit(bytes32 _app, uint256 _amount) external {
     AZTEC.safeTransferFrom(msg.sender, address(this), _amount);
     _credit(_app, _amount);
   }
 
+  /// @notice Pays the caller for requests it executed earlier, each proven by a receipt in one of its batches.
   function claim(ClaimItem[] calldata _items) external returns (uint256 total) {
     for (uint256 i = 0; i < _items.length; i++) {
       RelayRequest calldata request = _items[i].request;
@@ -67,6 +69,7 @@ contract RelayVault is IRelayVault {
     AZTEC.safeTransfer(msg.sender, total);
   }
 
+  /// @notice Executes the requests and pays the caller for them in the same transaction.
   function executeAndClaim(ExecuteAndClaimItem[] calldata _items) external returns (uint256 total) {
     RelayCall[] memory calls = new RelayCall[](_items.length);
     for (uint256 i = 0; i < _items.length; i++) {
@@ -84,6 +87,7 @@ contract RelayVault is IRelayVault {
     AZTEC.safeTransfer(msg.sender, total);
   }
 
+  /// @notice Returns an unclaimed request's full payment to its app's remainder once the claim window has passed.
   function refund(RelayRequest calldata _request, OutboxWitness calldata _witness) external {
     require(block.timestamp > uint256(_request.deadline) + CLAIM_WINDOW, RefundTooEarly());
     bytes32 id = RelayLib.requestId(_request);
@@ -93,6 +97,7 @@ contract RelayVault is IRelayVault {
     emit Refunded(id, amount);
   }
 
+  /// @notice Credits the app's whole remainder back to its L2 balance.
   function pushRemainder(bytes32 _app) external {
     uint256 amount = remainders[_app];
     require(amount > 0, NothingToPush());

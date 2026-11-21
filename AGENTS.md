@@ -2,11 +2,10 @@
 
 ## Design documentation
 
-The index for design documentation is [engineering-design-docs/README.md](./engineering-design-docs/README.md).
-For design tasks, use the index to select the applicable document, then read only the applicable sections.
+The design is in the [Relayers design doc](https://claude.ai/artifact/PytTSTQLjR1FCdRuoUZvnh). [MVP.md](./MVP.md)
+scopes the part of it that is implemented.
 For implementation tasks, read the code, not the design documents, unless the plan or task cites a document.
 The code is authoritative. When a design document conflicts with the code, follow the code and report the mismatch.
-When you add, remove, or rename a design document, update the index in the same change.
 
 ## Agent guidance
 
@@ -21,7 +20,7 @@ Treat `AGENTS.md` as the canonical guidance file. Update it instead of `CLAUDE.m
   `noir-contracts.js` (generated L2 bindings), `relayer`, `end-to-end`.
 
 A request is hashed in Noir, decoded in Solidity and rebuilt in TypeScript. A change to its encoding changes all
-three in the same change, and `engineering-design-docs/request-encoding.md` with them.
+three in the same change.
 
 ## Development commands
 
@@ -33,6 +32,8 @@ outputs are required.
 - Noir build: `./noir-projects/bootstrap.sh [<package>...]`. Noir test: `./noir-projects/bootstrap.sh test`.
 - TypeScript build or test: `(cd yarn-project && yarn workspace <package-name> run build)`; replace `build` with
   `test`. `@aztec-relay/l1-contracts` needs the L1 build first, and `@aztec-relay/noir-contracts.js` the Noir build.
+- TypeScript e2e: `(cd yarn-project && yarn workspace @aztec-relay/end-to-end run test:e2e)`, after a full
+  `./bootstrap.sh`. The suite starts its own anvil and Aztec node. Add `-t <name>` to run one test.
 - TypeScript lint: `./bootstrap.sh lint <package-dir>...`; omit package directories for full lint.
 - Format: `./bootstrap.sh format`, or `./bootstrap.sh format --check` to check only.
 
@@ -46,11 +47,28 @@ The same version appears in four places, and they move together: `aztec-toolchai
 of `.github/actions/setup-aztec-toolchain`, the `aztec` git tag in `noir-projects/*/Nargo.toml`, and the
 `@aztec-labs/*` and `@aztec-foundation/*` versions in `l1-contracts/package.json` and `yarn-project/`.
 
+## Simplicity
+
+Keep the code simple and free of excessive abstractions.
+
+## Noir contracts
+
+Private execution is cheaper than public execution: the user proves it, and it costs no public gas. Whatever can run
+in private runs there. A public function does only what needs public state, such as reading and writing an app's
+balance.
+
+## Tests
+
+Do not write unit tests in Noir, forge or jest. The e2e tests are the only tests, one per case. Every test deposits
+on L1 and credits on L2 in its setup.
+
 ## GitHub workflows
 
 All GitHub workflows must use only pinned GitHub Actions: `uses: owner/repo@<full commit SHA> # vX.Y.Z`.
 
-## Solidity comments
+## Comments and docs
+
+Do not write doc comments: no TSDoc or Noir doc comments.
 
 Do not write comments in Solidity files, other than the license header before `pragma`. Only humans write code
 comments in Solidity files.

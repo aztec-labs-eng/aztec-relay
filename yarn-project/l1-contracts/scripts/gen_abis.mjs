@@ -18,6 +18,7 @@ const FOUNDRY_OUT = join(ROOT, '..', '..', 'dist', 'l1_contracts', 'artifacts');
 const TARGETS = {
   RelayVault: 'RelayVault.sol/RelayVault.json',
   RelayExecutor: 'RelayExecutor.sol/RelayExecutor.json',
+  MockSweeper: 'MockSweeper.sol/MockSweeper.json',
 };
 
 rmSync(OUT_DIR, { recursive: true, force: true });

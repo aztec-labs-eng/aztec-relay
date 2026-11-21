@@ -1,0 +1,98 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1010" height="515" viewBox="0 0 1010 515" role="img" aria-labelledby="title">
+<title id="title">Relay flow across L1 and L2: the app deposits AZTEC in the RelayVault, the vault credits the RelayLedger through the Inbox, the app contract requests a relay, the ledger sends the request message to the Outbox, the relayer executes through the RelayExecutor, which calls the target and stores a receipt, and the relayer claims from the vault, which consumes the request message, reads the receipt and pays the relayer in AZTEC.</title>
+<style>
+  text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif; }
+  .bg { fill: #ffffff; }
+  .lane-l1 { fill: #edf1f9; stroke: #dde2ea; }
+  .lane-l2 { fill: #f2eff8; stroke: #dde2ea; }
+  .lane { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; font-size: 12px; letter-spacing: 0.06em; fill: #5b6577; }
+  .box { fill: #ffffff; stroke: #98a3b6; stroke-width: 1.25; }
+  .key { stroke: #2b4fc7; stroke-width: 1.75; }
+  .title { font-size: 14.5px; font-weight: 600; fill: #1a2130; }
+  .sub { font-size: 12px; fill: #5b6577; }
+  .edge { fill: none; stroke: #1a2130; stroke-width: 1.4; }
+  .pay { stroke: #b35a08; stroke-width: 1.8; stroke-dasharray: 6 4; }
+  .head { fill: #1a2130; }
+  .head-pay { fill: #b35a08; }
+  .elabel { font-size: 12.5px; fill: #1a2130; }
+  .pay-text { fill: #b35a08; font-weight: 600; }
+  .num { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; font-weight: 600; }
+  @media (prefers-color-scheme: dark) {
+    .bg { fill: #161b24; }
+    .lane-l1 { fill: #131a27; stroke: #283040; }
+    .lane-l2 { fill: #191624; stroke: #283040; }
+    .lane { fill: #98a2b4; }
+    .box { fill: #161b24; stroke: #56637a; }
+    .key { stroke: #8ea6ff; }
+    .title { fill: #e2e6ed; }
+    .sub { fill: #98a2b4; }
+    .edge { stroke: #e2e6ed; }
+    .pay { stroke: #f1a24a; }
+    .head { fill: #e2e6ed; }
+    .head-pay { fill: #f1a24a; }
+    .elabel { fill: #e2e6ed; }
+    .pay-text { fill: #f1a24a; }
+  }
+</style>
+<defs>
+<marker id="arrow" markerWidth="7" markerHeight="7" orient="auto-start-reverse" refX="9" refY="5" viewBox="0 0 10 10"><path class="head" d="M0,0 L10,5 L0,10 z"/></marker>
+<marker id="arrow-pay" markerWidth="7" markerHeight="7" orient="auto-start-reverse" refX="9" refY="5" viewBox="0 0 10 10"><path class="head-pay" d="M0,0 L10,5 L0,10 z"/></marker>
+</defs>
+<rect class="bg" width="1010" height="515" rx="12"/>
+<rect class="lane-l1" x="8" y="8" width="994" height="344" rx="10"/>
+<text class="lane" x="24" y="32">L1 (ETHEREUM)</text>
+<rect class="lane-l2" x="8" y="366" width="994" height="140" rx="10"/>
+<text class="lane" x="24" y="390">L2 (AZTEC)</text>
+
+<path class="edge" d="M170,190 L303,190" marker-end="url(#arrow)"/>
+<text class="elabel" text-anchor="middle" x="237" y="181"><tspan class="num">1</tspan> deposit</text>
+<path class="edge" d="M355,218 L316,276" marker-end="url(#arrow)"/>
+<text class="elabel" text-anchor="end" x="322" y="252"><tspan class="num">1</tspan> credit</text>
+<path class="edge" d="M300,322 L300,410" marker-end="url(#arrow)"/>
+<text class="elabel" text-anchor="end" x="292" y="392"><tspan class="num">1</tspan> credit</text>
+<path class="edge" d="M170,440 L268,440" marker-end="url(#arrow)"/>
+<text class="elabel" text-anchor="middle" x="219" y="431"><tspan class="num">2</tspan> request</text>
+<path class="edge" d="M500,412 L500,330" marker-end="url(#arrow)"/>
+<text class="elabel" text-anchor="start" x="508" y="392"><tspan class="num">2</tspan> request msg</text>
+<path class="edge" d="M470,80 L900,80 L900,160" marker-end="url(#arrow)"/>
+<text class="elabel" text-anchor="middle" x="685" y="71"><tspan class="num">3</tspan> execute</text>
+<path class="edge" d="M900,218 L900,270" marker-end="url(#arrow)"/>
+<text class="elabel" text-anchor="end" x="892" y="249"><tspan class="num">3</tspan> call</text>
+<path class="edge" d="M810,190 L712,190" marker-end="url(#arrow)"/>
+<text class="elabel" text-anchor="middle" x="761" y="181"><tspan class="num">3</tspan> receipt</text>
+<path class="edge" d="M380,102 L380,160" marker-end="url(#arrow)"/>
+<text class="elabel" text-anchor="end" x="372" y="136"><tspan class="num">4</tspan> claim</text>
+<path class="edge" d="M445,218 L484,270" marker-end="url(#arrow)"/>
+<text class="elabel" text-anchor="start" x="478" y="244"><tspan class="num">4</tspan> consume msg</text>
+<path class="edge" d="M495,190 L588,190" marker-end="url(#arrow)"/>
+<text class="elabel" text-anchor="middle" x="542" y="207"><tspan class="num">4</tspan> read receipt</text>
+<path class="edge pay" d="M420,162 L420,104" marker-end="url(#arrow-pay)"/>
+<text class="elabel pay-text" text-anchor="start" x="428" y="136"><tspan class="num">4</tspan> pay AZTEC</text>
+
+<rect class="box" x="50" y="168" width="120" height="44" rx="6"/>
+<text class="title" text-anchor="middle" x="110" y="194.5">App</text>
+<rect class="box" x="330" y="58" width="140" height="44" rx="6"/>
+<text class="title" text-anchor="middle" x="400" y="84.5">Relayer</text>
+<rect class="box key" x="305" y="162" width="190" height="56" rx="6"/>
+<text class="title" text-anchor="middle" x="400" y="186">RelayVault</text>
+<text class="sub" text-anchor="middle" x="400" y="203">holds AZTEC, claim, refund</text>
+<path class="box" d="M590,169 L590,211 A60,7 0 0 0 710,211 L710,169 A60,7 0 0 0 590,169 Z"/>
+<ellipse class="box" cx="650" cy="169" rx="60" ry="7"/>
+<text class="title" text-anchor="middle" x="650" y="199">Receipts</text>
+<rect class="box key" x="810" y="162" width="180" height="56" rx="6"/>
+<text class="title" text-anchor="middle" x="900" y="186">RelayExecutor</text>
+<text class="sub" text-anchor="middle" x="900" y="203">runs calls, no funds</text>
+<rect class="box" x="810" y="272" width="180" height="56" rx="6"/>
+<text class="title" text-anchor="middle" x="900" y="296">Target</text>
+<text class="sub" text-anchor="middle" x="900" y="313">e.g. deposit sweeper</text>
+<rect class="box" x="240" y="278" width="120" height="44" rx="6"/>
+<text class="title" text-anchor="middle" x="300" y="304.5">Inbox</text>
+<rect class="box" x="435" y="272" width="130" height="56" rx="6"/>
+<text class="title" text-anchor="middle" x="500" y="296">Outbox</text>
+<text class="sub" text-anchor="middle" x="500" y="313">proven roots</text>
+<rect class="box" x="50" y="418" width="120" height="44" rx="6"/>
+<text class="title" text-anchor="middle" x="110" y="444.5">App contract</text>
+<rect class="box key" x="270" y="412" width="260" height="56" rx="6"/>
+<text class="title" text-anchor="middle" x="400" y="436">RelayLedger</text>
+<text class="sub" text-anchor="middle" x="400" y="453">app balances</text>
+</svg>

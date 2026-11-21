@@ -4,7 +4,23 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test:e2e": "LOG_LEVEL=${LOG_LEVEL:-info} NODE_NO_WARNINGS=1 node --experimental-vm-modules ../node_modules/.bin/jest --testTimeout=300000 --runInBand --forceExit --passWithNoTests"
+    "build": "tsc -p tsconfig.json",
+    "lint": "../node_modules/.bin/eslint --cache ./src",
+    "lint:fix": "../node_modules/.bin/eslint --cache --fix ./src",
+    "test:e2e": "LOG_LEVEL=${LOG_LEVEL:-info} NODE_NO_WARNINGS=1 node --experimental-vm-modules ../node_modules/.bin/jest --testTimeout=300000 --runInBand --forceExit"
+  },
+  "dependencies": {
+    "@aztec-foundation/l1-artifacts": "6.0.0",
+    "@aztec-labs/aztec.js": "6.0.0",
+    "@aztec-labs/end-to-end": "6.0.0-nightly.20260924",
+    "@aztec-labs/ethereum": "6.0.0",
+    "@aztec-labs/foundation": "6.0.0",
+    "@aztec-labs/stdlib": "6.0.0",
+    "@aztec-relay/l1-contracts": "workspace:^",
+    "@aztec-relay/noir-contracts.js": "workspace:^",
+    "@aztec-relay/relay-lib": "workspace:^",
+    "@aztec-relay/relayer": "workspace:^",
+    "viem": "2.57.1"
   },
   "devDependencies": {
     "@jest/globals": "^30.0.0",

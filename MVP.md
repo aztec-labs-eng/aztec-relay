@@ -13,9 +13,9 @@ The goal is simplicity and excessive-abstractions-free code.
 
 | Component | In the MVP | Deferred |
 | --- | --- | --- |
-| `RelayLedger` | `credit`; `request_relay` with one 512 B tier, where the ledger hashes the calldata, nullifies the request id, sends the L2-to-L1 message and emits the marker; the public halves `_credit` and `_request_relay`; `balance_of` | `withdraw`, the 2 KB tier |
+| `RelayLedger` | `credit`; `request_relay` with one tier of 17 calldata fields (527 B), where the ledger hashes the calldata, nullifies the request id, sends the L2-to-L1 message and emits the marker; the public halves `_credit` and `_request_relay`; `balance_of` | `withdraw`, a larger tier |
 | `RelayExecutor` | `executeBatch`, which reverts when any call fails; one receipt root per batch; pricing from `block.basefee` and `getEthPerFeeAsset`; `gasUsed` floored at zero | Paying the relayer for a reverted call, proposer gating |
-| `RelayVault` | `deposit`, batched `claim`, `refund`, `pushRemainder`, and `initialize(ledger)`, set once | `withdraw` |
+| `RelayVault` | `deposit`, batched `claim`, `refund` and `pushRemainder`; the ledger's address is a constructor argument | `withdraw` |
 | `relay-lib` (TS) | Calldata packing, request id, credit content, payload decoder | |
 | `relayer` | A proof of concept: discover, verify, wait, simulate, execute and claim, with its state in memory | State that survives a restart, Flashbots Protect, URL fetching |
 | `end-to-end` | The tests below | |
@@ -40,7 +40,7 @@ balance.
 - The payload stays in the tx object, which nodes serve from the checkpoint until the tx is finalized. It never
   reaches blobs, so it costs no DA gas.
 - The relayer watches for the marker, fetches the tx from a node, and decodes the payload from the arguments of the
-  enqueued public call, as oxide's relayer does. The layout is in `engineering-design-docs/request-encoding.md`.
+  enqueued public call, as oxide's relayer does. The layout is in `decodeRelayRequests` of `relay-lib`.
 
 ## Relayer architecture
 
@@ -59,10 +59,19 @@ Sync, Execute and Claim in order.
 
 ## Relayer state
 
-A sweep runs once its checkpoint is on L1, and is claimed only after a proof covers it. An exit is executed and
+A sweep runs once it is in a proposed block, and is claimed only after a proof covers it. An exit is executed and
 claimed in one transaction. The relayer keeps its state in memory, so a relayer that restarts between executing a
 sweep and claiming it loses that payment. The MVP accepts this. A store that survives a restart comes with a
 production relayer.
+
+## Reorgs
+
+A sweep runs once it is in a proposed block, before its checkpoint is on L1, so that it runs as soon as possible.
+If the block is dropped, or its checkpoint is pruned or reorged away, the request message never reaches the
+Outbox, and the relayer that ran the sweep is never paid. The MVP accepts this. zk.money will resubmit the same
+request with the same salt, which gives the same request id, so the relayer's receipt still pays. Once sequencers
+relay, the proposer and the relayer are likely the same entity, and the risk of a dropped block goes away. An
+exit waits for the proof and has no such risk.
 
 ## Tests
 
@@ -71,7 +80,7 @@ on L1 and credits on L2 in its setup.
 
 | Test | What it checks |
 | --- | --- |
-| Sweep | A request with no Outbox message, to a mock target, runs once its checkpoint is on L1, and is claimed after the proof. The relayer gets the gas cost plus the tip, and the change goes to the app's remainder. |
+| Sweep | A request with no precondition message, to a mock target, runs once it is in a proposed block, and is claimed after the proof. The relayer gets the gas cost plus the tip, and the change goes to the app's remainder. |
 | Exit | An exit through the `TokenPortal` runs after the proof, and the relayer executes and claims it in one transaction. |
 | Refund | A request that nobody runs is refunded after its deadline plus the claim window, and `pushRemainder` credits the amount back to the app's L2 balance. |
 | Paid or refunded | A refund of a claimed request reverts, and a claim of a refunded request reverts. |

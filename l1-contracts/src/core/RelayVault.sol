@@ -8,15 +8,7 @@ import {Hash} from "@aztec/core/libraries/crypto/Hash.sol";
 import {DataStructures} from "@aztec/core/libraries/DataStructures.sol";
 import {IRelayExecutor} from "@core/interfaces/IRelayExecutor.sol";
 import {IRelayVault} from "@core/interfaces/IRelayVault.sol";
-import {
-  ClaimItem,
-  ExecuteAndClaimItem,
-  OutboxWitness,
-  ReceiptWitness,
-  RelayCall,
-  RelayLib,
-  RelayRequest
-} from "@core/RelayLib.sol";
+import {Claim, Execution, OutboxWitness, ReceiptWitness, RelayCall, RelayLib, RelayRequest} from "@core/RelayLib.sol";
 import {IERC20} from "@oz/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@oz/token/ERC20/utils/SafeERC20.sol";
 
@@ -53,12 +45,12 @@ contract RelayVault is IRelayVault {
   }
 
   /// @notice Pays the caller for requests it executed earlier, each proven by a receipt in one of its batches.
-  function claim(ClaimItem[] calldata _items) external returns (uint256 total) {
-    for (uint256 i = 0; i < _items.length; i++) {
-      RelayRequest calldata request = _items[i].request;
-      ReceiptWitness calldata receipt = _items[i].receipt;
+  function claim(Claim[] calldata _claims) external returns (uint256 total) {
+    for (uint256 i = 0; i < _claims.length; i++) {
+      RelayRequest calldata request = _claims[i].request;
+      ReceiptWitness calldata receipt = _claims[i].receipt;
       bytes32 id = RelayLib.requestId(request);
-      _consume(id, _items[i].outbox);
+      _consume(id, _claims[i].outbox);
 
       bytes32 leaf = RelayLib.receiptLeaf(id, request.target, request.calldataHash, request.gas, receipt.gasUsed);
       require(RelayLib.verify(leaf, receipt.leafIndex, receipt.path, receipt.receiptsRoot), ReceiptNotFound(i));
@@ -70,19 +62,20 @@ contract RelayVault is IRelayVault {
   }
 
   /// @notice Executes the requests and pays the caller for them in the same transaction.
-  function executeAndClaim(ExecuteAndClaimItem[] calldata _items) external returns (uint256 total) {
-    RelayCall[] memory calls = new RelayCall[](_items.length);
-    for (uint256 i = 0; i < _items.length; i++) {
-      RelayRequest calldata request = _items[i].request;
-      require(Hash.sha256ToField(_items[i].prefix) == request.calldataHash, CalldataMismatch(i));
+  function executeAndClaim(Execution[] calldata _executions) external returns (uint256 total) {
+    RelayCall[] memory calls = new RelayCall[](_executions.length);
+    for (uint256 i = 0; i < _executions.length; i++) {
+      RelayRequest calldata request = _executions[i].request;
+      require(Hash.sha256ToField(_executions[i].prefix) == request.calldataHash, CalldataMismatch(i));
       bytes32 id = RelayLib.requestId(request);
-      _consume(id, _items[i].outbox);
-      calls[i] = RelayCall(id, request.target, _items[i].prefix, _items[i].suffix, request.gas, request.deadline);
+      _consume(id, _executions[i].outbox);
+      calls[i] =
+        RelayCall(id, request.target, _executions[i].prefix, _executions[i].suffix, request.gas, request.deadline);
     }
 
     (, uint256[] memory gasUsed, uint256 batch) = EXECUTOR.executeBatch(calls);
-    for (uint256 i = 0; i < _items.length; i++) {
-      total += _settle(calls[i].requestId, _items[i].request, gasUsed[i], batch);
+    for (uint256 i = 0; i < _executions.length; i++) {
+      total += _settle(calls[i].requestId, _executions[i].request, gasUsed[i], batch);
     }
     AZTEC.safeTransfer(msg.sender, total);
   }

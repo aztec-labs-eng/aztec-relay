@@ -45,13 +45,13 @@ struct ReceiptWitness {
   bytes32[] path;
 }
 
-struct ClaimItem {
+struct Claim {
   RelayRequest request;
   OutboxWitness outbox;
   ReceiptWitness receipt;
 }
 
-struct ExecuteAndClaimItem {
+struct Execution {
   RelayRequest request;
   bytes prefix;
   bytes suffix;

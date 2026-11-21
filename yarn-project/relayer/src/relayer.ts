@@ -249,8 +249,13 @@ export class Relayer {
     const sender = { account: l1.account, ...quote.fees };
 
     if (requestWitness) {
-      const item = { request, prefix: params.calldata, suffix, outbox: toOutboxWitness(requestWitness) };
-      const call = { address: vault, abi: RelayVaultAbi, functionName: 'executeAndClaim', args: [[item]] } as const;
+      const execution = { request, prefix: params.calldata, suffix, outbox: toOutboxWitness(requestWitness) };
+      const call = {
+        address: vault,
+        abi: RelayVaultAbi,
+        functionName: 'executeAndClaim',
+        args: [[execution]],
+      } as const;
       const { result: payment } = await l1.simulateContract({ ...call, ...sender });
       const gas = await l1.estimateContractGas({ ...call, ...sender });
       if (this.#covers(id, payment, gas, quote)) {
@@ -305,9 +310,9 @@ export class Relayer {
   async #claim(): Promise<void> {
     const { node, l1, vault } = this.config;
     const { outbox } = await this.#context();
-    const claim = { address: vault, abi: RelayVaultAbi, functionName: 'claim' } as const;
+    const call = { address: vault, abi: RelayVaultAbi, functionName: 'claim' } as const;
     const ids: Hex[] = [];
-    const items = [];
+    const claims = [];
     for (const { id, request, txHash, leaf, receipt } of this.executed.values()) {
       const witness = await node.getL2ToL1MembershipWitness(txHash, leaf);
       if (!witness) {
@@ -324,25 +329,25 @@ export class Relayer {
         this.log.warn(`Relay request ${id} was refunded before its claim`);
         continue;
       }
-      const item = { request, outbox: toOutboxWitness(witness), receipt };
+      const claim = { request, outbox: toOutboxWitness(witness), receipt };
       try {
-        // One item that reverts must not block the others. It stays for the next poll.
-        await l1.simulateContract({ ...claim, args: [[item]], account: l1.account });
+        // One claim that reverts must not block the others. It stays for the next poll.
+        await l1.simulateContract({ ...call, args: [[claim]], account: l1.account });
       } catch (err) {
         this.log.warn(`Relay request ${id} cannot be claimed now: ${String(err)}`);
         continue;
       }
       ids.push(id);
-      items.push(item);
+      claims.push(claim);
     }
-    if (items.length === 0) {
+    if (claims.length === 0) {
       return;
     }
-    await this.#send(await l1.writeContract({ ...claim, args: [items] }));
+    await this.#send(await l1.writeContract({ ...call, args: [claims] }));
     for (const id of ids) {
       this.executed.delete(id);
     }
-    this.log.info(`Claimed ${items.length} relay requests`);
+    this.log.info(`Claimed ${claims.length} relay requests`);
   }
 
   async #quote(): Promise<Quote> {

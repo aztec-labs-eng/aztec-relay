@@ -6,6 +6,7 @@ import { BlockNumber } from '@aztec-labs/foundation/branded-types';
 import { createLogger } from '@aztec-labs/foundation/log';
 import { RunningPromise } from '@aztec-labs/foundation/running-promise';
 import { FunctionSelector } from '@aztec-labs/stdlib/abi';
+import type { L2BlockId } from '@aztec-labs/stdlib/block';
 import { getL2ToL1MessageLeafId } from '@aztec-labs/stdlib/messaging';
 import type { TxHash } from '@aztec-labs/stdlib/tx';
 
@@ -64,6 +65,7 @@ interface TrackedRequest {
   request: RelayRequest;
   params: RelayRequestParams;
   txHash: TxHash;
+  blockNumber: number;
   leaf: Fr;
 }
 
@@ -86,7 +88,7 @@ export class Relayer {
   private readonly pending = new Map<Hex, TrackedRequest>();
   private readonly executed = new Map<Hex, TrackedRequest & { receipt: ReceiptWitness }>();
   private readonly loop: RunningPromise;
-  private nextBlock?: number;
+  private scanned?: L2BlockId;
   private l1Context?: {
     executor: Address;
     rollup: Address;
@@ -134,13 +136,28 @@ export class Relayer {
     return this.l1Context;
   }
 
-  // Only checkpointed blocks are scanned: an earlier block can still be replaced.
   async #sync(): Promise<void> {
     const { node, ledger } = this.config;
-    const tip = await node.getBlockNumber('checkpointed');
+    // The scan goes up to the proposed tip, so the relayer finds a request before its checkpoint is on L1.
+    const { proposed, proven } = await node.getChainTips();
     // Older requests are skipped at startup: the node drops the payload of a tx once the tx is finalized.
-    this.nextBlock ??= (await node.getBlockNumber('proven')) + 1;
-    if (tip < this.nextBlock) {
+    this.scanned ??= proven.block;
+    // A block that is not proven can still be replaced. If the last scanned block was replaced, the scan starts
+    // again from the proven tip.
+    if (this.scanned.number > proven.block.number) {
+      const block = await node.getBlockData(this.scanned.number);
+      if (block?.blockHash.toString() !== this.scanned.hash) {
+        this.log.warn(`Block ${this.scanned.number} was replaced, so the scan restarts from the proven tip`);
+        // The scan finds again the requests that are still in the chain.
+        for (const { id, blockNumber } of [...this.pending.values()]) {
+          if (blockNumber > proven.block.number) {
+            this.pending.delete(id);
+          }
+        }
+        this.scanned = proven.block;
+      }
+    }
+    if (proposed.number <= this.scanned.number) {
       return;
     }
     const seen = new Set<string>();
@@ -148,8 +165,8 @@ export class Relayer {
     do {
       const { events, nextCursor } = await getPublicEvents(node, RelayLedgerContract.events.RelayRequested, {
         contractAddress: ledger,
-        fromBlock: BlockNumber(this.nextBlock),
-        toBlock: BlockNumber(tip + 1),
+        fromBlock: BlockNumber(this.scanned.number + 1),
+        toBlock: BlockNumber(proposed.number + 1),
         afterEvent,
       });
       for (const { metadata } of events) {
@@ -160,7 +177,7 @@ export class Relayer {
       }
       afterEvent = nextCursor;
     } while (afterEvent);
-    this.nextBlock = tip + 1;
+    this.scanned = proposed;
   }
 
   async #track(txHash: TxHash): Promise<void> {
@@ -180,8 +197,13 @@ export class Relayer {
         this.log.warn(`Tx ${txHash.toString()} carries a relay payload without its request message`);
         continue;
       }
-      if (!this.executed.has(id)) {
-        this.pending.set(id, { id, request, params, txHash, leaf });
+      const executed = this.executed.get(id);
+      if (executed) {
+        // After its block is dropped, a request can come back in another tx. The claim needs the witness of that tx.
+        executed.txHash = txHash;
+        executed.blockNumber = effect.l2BlockNumber;
+      } else {
+        this.pending.set(id, { id, request, params, txHash, blockNumber: effect.l2BlockNumber, leaf });
         this.log.info(`Discovered relay request ${id}`);
       }
     }

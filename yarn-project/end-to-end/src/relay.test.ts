@@ -92,7 +92,7 @@ describe('relay', () => {
 
     const sent = await t.requestRelay(await sweepParams());
 
-    // The relayer runs the request once its checkpoint is on L1, before any proof.
+    // The relayer runs the request once it is in a proposed block, before any proof.
     await retryUntil(() => isSwept(sent.params), 'request executed', 60, 0.5);
     expect(await t.context.aztecNode.getBlockNumber('proven')).toBeLessThan(sent.receipt.blockNumber!);
     expect(await t.aztecBalance(t.relayerAddress)).toEqual(relayerBalance);

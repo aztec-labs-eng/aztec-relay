@@ -235,10 +235,11 @@ export class Relayer {
 
     const requestWitness = await node.getL2ToL1MembershipWitness(tracked.txHash, tracked.leaf);
     let suffix: Hex = '0x';
-    if (BigInt(params.preconditionMessage) !== 0n) {
-      // The call consumes a precondition message that the request's own tx sent, so it waits for the proof.
+    if (params.preconditionMessage !== undefined) {
+      // The call consumes a precondition message, so it waits for the proof of the tx that sent the message.
+      // Without a `preconditionMessageTx`, that is the request's own tx.
       const witness = await node.getL2ToL1MembershipWitness(
-        tracked.txHash,
+        params.preconditionMessageTx ?? tracked.txHash,
         Fr.fromHexString(params.preconditionMessage),
       );
       if (!witness) {

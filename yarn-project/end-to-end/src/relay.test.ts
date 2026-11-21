@@ -23,7 +23,7 @@ import {
 import type { Relayer } from '@aztec-relay/relayer';
 
 import { randomBytes } from 'node:crypto';
-import { encodeFunctionData, parseEventLogs, slice, toFunctionSelector, toHex, zeroHash } from 'viem';
+import { encodeFunctionData, parseEventLogs, slice, toFunctionSelector, toHex } from 'viem';
 
 import { CLAIM_WINDOW, RelaySetup, type SentRequest } from './test_utils/relay_setup.js';
 
@@ -60,7 +60,6 @@ describe('relay', () => {
   const sweepParams = async (overrides: Partial<RelayRequestParams> = {}): Promise<RelayRequestParams> => ({
     target: t.sweeper,
     calldata: encodeFunctionData({ abi: MockSweeperAbi, functionName: 'sweep', args: [toHex(randomBytes(32))] }),
-    preconditionMessage: zeroHash,
     gas: SWEEP_GAS,
     maxAztecPerGas: 2n * (await t.aztecPerGas()),
     tip: TIP,
@@ -120,7 +119,7 @@ describe('relay', () => {
     expect(await t.remainder()).toEqual(remainder + maxGasPayment(sent.request) - gasCost);
   });
 
-  it('exit', async () => {
+  const prepareExit = async () => {
     const { wallet, deployL1ContractsValues } = t.context;
     const { address: underlying } = await deployL1Contract(t.l1, TestERC20Abi, TestERC20Bytecode, [
       'Underlying',
@@ -153,8 +152,8 @@ describe('relay', () => {
         args: [recipient.toString()],
       });
 
-    // The exit and the request for its relay go in one tx. The request carries the calldata of `withdraw` up to the
-    // Outbox witness, and names the exit's message as its precondition message.
+    // The request carries the calldata of `withdraw` up to the Outbox witness, and names the exit's message as its
+    // precondition message.
     const nonce = Fr.random();
     const authwit = await wallet.createAuthWit(t.app, {
       caller: bridge.address,
@@ -187,11 +186,18 @@ describe('relay', () => {
       deadline: (await t.l1Time()) + 600n,
       salt: randomField(),
     };
+    const exit = bridge.methods.exit_to_l1_private(token.address, recipient, EXIT_AMOUNT, EthAddress.ZERO, nonce);
+    return { exit, authwit, params, recipientBalance };
+  };
 
+  it('exit', async () => {
+    const { exit, authwit, params, recipientBalance } = await prepareExit();
+
+    // The exit and the request for its relay go in one tx.
     relayer = t.startRelayer();
     const relayerBalance = await t.aztecBalance(t.relayerAddress);
-    const { receipt } = await new BatchCall(wallet, [
-      bridge.methods.exit_to_l1_private(token.address, recipient, EXIT_AMOUNT, EthAddress.ZERO, nonce),
+    const { receipt } = await new BatchCall(t.context.wallet, [
+      exit,
       t.ledger.methods.request_relay_17_fields(...toRequestRelayArgs(params)),
     ]).send({ from: t.app, authWitnesses: [authwit] });
 
@@ -216,6 +222,23 @@ describe('relay', () => {
     );
     expect(await t.aztecBalance(t.relayerAddress)).toEqual(relayerBalance + claimed.args.payment!);
     expect(claimed.args.payment!).toBeGreaterThan(TIP);
+  });
+
+  it('exit in another tx', async () => {
+    const { exit, authwit, params, recipientBalance } = await prepareExit();
+
+    // The exit goes in one tx. The request goes in the next, and names the exit's tx.
+    const { receipt: exitReceipt } = await exit.send({ from: t.app, authWitnesses: [authwit] });
+    relayer = t.startRelayer();
+    const relayerBalance = await t.aztecBalance(t.relayerAddress);
+    const sent = await t.requestRelay({ ...params, preconditionMessageTx: exitReceipt.txHash });
+
+    await sleep(3000);
+    expect(await recipientBalance()).toEqual(0n);
+
+    await t.prove(sent.receipt);
+    await retryUntil(async () => (await recipientBalance()) === EXIT_AMOUNT, 'exit executed', 60, 0.5);
+    await retryUntil(async () => (await t.aztecBalance(t.relayerAddress)) > relayerBalance + TIP, 'paid', 60, 0.5);
   });
 
   it('refund', async () => {

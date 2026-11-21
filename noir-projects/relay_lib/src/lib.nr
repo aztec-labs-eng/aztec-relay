@@ -6,7 +6,7 @@ use aztec::protocol::{
 };
 
 pub global RELAY_CALLDATA_FIELDS: u32 = 17;
-pub global RELAY_PAYLOAD_FIELDS: u32 = 8;
+pub global RELAY_PAYLOAD_FIELDS: u32 = 11;
 
 global BYTES_PER_FIELD: u32 = 31;
 

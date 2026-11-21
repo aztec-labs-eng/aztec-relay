@@ -51,6 +51,11 @@ of `.github/actions/setup-aztec-toolchain`, the `aztec` git tag in `noir-project
 
 Keep the code simple and free of excessive abstractions.
 
+## Sentinel values
+
+Do not use sentinel values, such as zero for "none", where an optional type can say it. Use `Option` in Noir and
+an optional property in TypeScript.
+
 ## Noir contracts
 
 Private execution is cheaper than public execution: the user proves it, and it costs no public gas. Whatever can run

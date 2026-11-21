@@ -3,8 +3,6 @@
 An app on Aztec pays a relayer to run a call on L1, so that its users never pay L1 gas from an address that
 identifies them. The app funds relays on L1, and the relayer is paid on L1, in AZTEC. L2 only keeps the books.
 
-[MVP.md](./MVP.md) scopes the part of this spec that is implemented.
-
 ## Contracts
 
 | Contract | Layer | Role |
@@ -52,8 +50,8 @@ payment to the relayer.
    adds the amount to the app's balance.
 2. **Request.** The app calls `request_relay` on the ledger. The ledger debits the app by the most that the request
    can cost, and sends the request id to the vault as the request message. It emits only a marker event. The fields
-   and the calldata travel in the L2 tx, as arguments that the ledger's public call never reads. A relayer fetches
-   them from a node before the tx is finalized.
+   and the calldata travel in the L2 tx, as arguments that the ledger's public call never reads. They never reach
+   blobs, so they cost no DA gas. A relayer fetches them from a node before the tx is finalized.
 3. **Execute.** A relayer calls `executeBatch` on the executor with one or more requests. For each, the executor
    checks the deadline, calls the target with `gas`, and measures the gas that the call used. One failed call
    reverts the whole batch, so a failed call is never paid. The executor writes one storage slot for the batch,
@@ -89,8 +87,10 @@ A call can run before a proof puts its request message in the Outbox, so the vau
 a receipt. A receipt binds the request id, the target, the calldata hash, `gas` and the gas used.
 
 If the request's block is dropped or pruned, the request message never reaches the Outbox, and the relayer is paid
-only if the app sends the same request again. When the request message is already in the Outbox,
-`executeAndClaim` runs and pays in one transaction.
+only if the app sends the same request again. This risk is accepted. Once sequencers relay, the proposer and the
+relayer are likely to be the same entity, and the risk will goes away.
+
+When the request message is already in the Outbox, `executeAndClaim` runs and pays in one transaction.
 
 ## Payment
 

@@ -4,37 +4,7 @@ Apps on Aztec L2 pay relayers to run calls on L1, and the relayers get AZTEC on 
 
 ## How it works
 
-There are three contracts:
-
-| Contract | Layer | Role |
-| --- | --- | --- |
-| `RelayVault` | L1 | Holds the AZTEC that each app deposits. Pays relayer claims and app refunds. |
-| `RelayLedger` | L2 | Keeps the balance of each app. Sends each relay request as an L2-to-L1 message. |
-| `RelayExecutor` | L1 | Holds no funds. Checks the precondition of each request, runs the call, prices the gas that the call used in AZTEC, and stores a receipt if the call succeeds. |
-
-The flow is:
-
-1. The app deposits AZTEC in the `RelayVault`.
-2. The vault credits the app in the `RelayLedger` through the Inbox.
-3. The app requests a relay.
-4. The `RelayLedger` debits the app by the maximum cost of the request, and sends the request message.
-5. A relayer runs the request through the `RelayExecutor` when a proposed block includes the request and its precondition is true. Request without precondition is relayed immediately. An exit waits for a proof.
-6. When a proof covers the request, the relayer claims a batch of executions. The vault pays the relayer and keeps the change for the app.
-7. If no relayer claims a request, the app gets a refund after the deadline plus a claim window.
-
-The vault consumes the request message in the Outbox, and a message can be consumed only once. Thus a request is paid or refunded, never both.
-
-## Status
-
-The MVP of [MVP.md](./MVP.md) is implemented, and its e2e tests pass on a local network. No human has reviewed the contracts.
-
-## Layout
-
-| Directory | What it holds |
-| --- | --- |
-| `l1-contracts/` | Foundry project. `RelayVault` and `RelayExecutor` in `src/core/`. |
-| `noir-projects/` | `relay_ledger_contract` (the `RelayLedger`) and `relay_lib` (types and hashes shared with L1). |
-| `yarn-project/` | `relay-lib` (encoding, hashing, pricing), `l1-contracts` (generated ABIs), `noir-contracts.js` (generated L2 bindings), `relayer`, `end-to-end`. |
+See [SPEC.md](SPEC.md)
 
 ## Development
 

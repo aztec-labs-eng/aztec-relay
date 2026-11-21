@@ -2,8 +2,8 @@
 
 ## Design documentation
 
-The design is in the [Relayers design doc](https://claude.ai/artifact/PytTSTQLjR1FCdRuoUZvnh). [MVP.md](./MVP.md)
-scopes the part of it that is implemented.
+The design is in the [Relayers design doc](https://claude.ai/artifact/PytTSTQLjR1FCdRuoUZvnh). [SPEC.md](./SPEC.md)
+is the spec.
 For implementation tasks, read the code, not the design documents, unless the plan or task cites a document.
 The code is authoritative. When a design document conflicts with the code, follow the code and report the mismatch.
 

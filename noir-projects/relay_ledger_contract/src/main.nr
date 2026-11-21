@@ -18,6 +18,7 @@ pub contract RelayLedger {
         balances: Map<AztecAddress, PublicMutable<u128, Context>, Context>,
     }
 
+    // Step 2 of 2: consumes the credit message that `RelayVault.deposit` or `RelayVault.pushRemainder` sent on L1.
     #[external("private")]
     fn credit(app: AztecAddress, amount: u128, message_leaf_index: Field) {
         self.context.consume_l1_to_l2_message(credit_content(app, amount), [0], vault(self.address), message_leaf_index);

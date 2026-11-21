@@ -39,6 +39,7 @@ contract RelayVault is IRelayVault {
   }
 
   /// @notice Pulls the fee asset from the caller and credits it to the app's L2 balance.
+  /// @dev Step 1 of 2: sends the credit message. `RelayLedger.credit` consumes it on L2.
   function deposit(bytes32 _app, uint256 _amount) external {
     AZTEC.safeTransferFrom(msg.sender, address(this), _amount);
     _credit(_app, _amount);
@@ -91,6 +92,7 @@ contract RelayVault is IRelayVault {
   }
 
   /// @notice Credits the app's whole remainder back to its L2 balance.
+  /// @dev Step 1 of 2: sends the credit message. `RelayLedger.credit` consumes it on L2.
   function pushRemainder(bytes32 _app) external {
     uint256 amount = remainders[_app];
     require(amount > 0, NothingToPush());

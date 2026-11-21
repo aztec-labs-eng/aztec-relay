@@ -33,6 +33,11 @@ so it rejects a request that repeats. A request costs at most `gas * maxAztecPer
 
 ## Flow
 
+![The relay flow across L1 and L2](./docs/relay-flow.svg)
+
+The numbers are the steps below. The three contracts of this repo are outlined in blue. The dashed edge is the
+payment to the relayer.
+
 1. **Deposit.** Anyone calls `deposit` on the vault for an app. The vault takes the AZTEC and sends a credit to the
    ledger through the Inbox. Anyone can then call `credit` on the ledger, which adds the amount to the app's balance.
 2. **Request.** The app calls `request_relay` on the ledger. The ledger debits the app by the most that the request

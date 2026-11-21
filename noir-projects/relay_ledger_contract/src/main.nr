@@ -42,7 +42,7 @@ pub contract RelayLedger {
         target: EthAddress,
         calldata_len: u32,
         calldata: [Field; RELAY_CALLDATA_FIELDS],
-        outbox_message: Field,
+        precondition_message: Field,
         gas: u64,
         max_aztec_per_gas: u128,
         tip: u128,
@@ -68,7 +68,7 @@ pub contract RelayLedger {
         let payload: [Field; RELAY_PAYLOAD_FIELDS] = [
             target.to_field(),
             calldata_len as Field,
-            outbox_message,
+            precondition_message,
             gas as Field,
             max_aztec_per_gas as Field,
             tip as Field,

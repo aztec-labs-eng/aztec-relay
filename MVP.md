@@ -80,7 +80,7 @@ on L1 and credits on L2 in its setup.
 
 | Test | What it checks |
 | --- | --- |
-| Sweep | A request with no Outbox message, to a mock target, runs once it is in a proposed block, and is claimed after the proof. The relayer gets the gas cost plus the tip, and the change goes to the app's remainder. |
+| Sweep | A request with no precondition message, to a mock target, runs once it is in a proposed block, and is claimed after the proof. The relayer gets the gas cost plus the tip, and the change goes to the app's remainder. |
 | Exit | An exit through the `TokenPortal` runs after the proof, and the relayer executes and claims it in one transaction. |
 | Refund | A request that nobody runs is refunded after its deadline plus the claim window, and `pushRemainder` credits the amount back to the app's L2 balance. |
 | Paid or refunded | A refund of a claimed request reverts, and a claim of a refunded request reverts. |

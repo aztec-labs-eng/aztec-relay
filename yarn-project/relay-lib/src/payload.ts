@@ -14,7 +14,7 @@ const RELAY_PAYLOAD_FIELDS = 8;
 export interface RelayRequestParams {
   target: Address;
   calldata: Hex;
-  outboxMessage: Hex;
+  preconditionMessage: Hex;
   gas: bigint;
   maxAztecPerGas: bigint;
   tip: bigint;
@@ -48,7 +48,7 @@ export function toRequestRelayArgs(
     EthAddress.fromString(params.target),
     calldata.length,
     packCalldata(calldata),
-    Fr.fromHexString(params.outboxMessage),
+    Fr.fromHexString(params.preconditionMessage),
     params.gas,
     params.maxAztecPerGas,
     params.tip,
@@ -70,14 +70,15 @@ export function decodeRelayRequests(tx: Tx, ledger: AztecAddress, debitSelector:
     ) {
       continue;
     }
-    const [, app, , target, calldataLen, outboxMessage, gas, maxAztecPerGas, tip, deadline, salt, ...packed] = values;
+    const [, app, , target, calldataLen, preconditionMessage, gas, maxAztecPerGas, tip, deadline, salt, ...packed] =
+      values;
     try {
       requests.push({
         app: AztecAddress.fromFieldUnsafe(app),
         params: {
           target: EthAddress.fromField(target).toString(),
           calldata: bytesToHex(unpackCalldata(packed, Number(calldataLen.toBigInt()))),
-          outboxMessage: outboxMessage.toString(),
+          preconditionMessage: preconditionMessage.toString(),
           gas: gas.toBigInt(),
           maxAztecPerGas: maxAztecPerGas.toBigInt(),
           tip: tip.toBigInt(),

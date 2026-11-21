@@ -60,7 +60,7 @@ describe('relay', () => {
   const sweepParams = async (overrides: Partial<RelayRequestParams> = {}): Promise<RelayRequestParams> => ({
     target: t.sweeper,
     calldata: encodeFunctionData({ abi: MockSweeperAbi, functionName: 'sweep', args: [toHex(randomBytes(32))] }),
-    outboxMessage: zeroHash,
+    preconditionMessage: zeroHash,
     gas: SWEEP_GAS,
     maxAztecPerGas: 2n * (await t.aztecPerGas()),
     tip: TIP,
@@ -154,7 +154,7 @@ describe('relay', () => {
       });
 
     // The exit and the request for its relay go in one tx. The request carries the calldata of `withdraw` up to the
-    // Outbox witness, and the Outbox leaf of the exit message.
+    // Outbox witness, and names the exit's message as its precondition message.
     const nonce = Fr.random();
     const authwit = await wallet.createAuthWit(t.app, {
       caller: bridge.address,
@@ -180,7 +180,7 @@ describe('relay', () => {
     const params: RelayRequestParams = {
       target: portal,
       calldata: slice(withdraw, 0, 4 + 3 * 32),
-      outboxMessage: exitLeaf.toString(),
+      preconditionMessage: exitLeaf.toString(),
       gas: EXIT_GAS,
       maxAztecPerGas: 2n * (await t.aztecPerGas()),
       tip: TIP,

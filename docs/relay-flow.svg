@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1010" height="515" viewBox="0 0 1010 515" role="img" aria-labelledby="title">
-<title id="title">Relay flow across L1 and L2: the app deposits AZTEC in the RelayVault, the vault credits the RelayLedger through the Inbox, the app contract requests a relay, the ledger sends the request message to the Outbox, the relayer executes through the RelayExecutor, which calls the target and stores a receipt, and the relayer claims from the vault, which consumes the Outbox message, reads the receipt and pays the relayer in AZTEC.</title>
+<title id="title">Relay flow across L1 and L2: the app deposits AZTEC in the RelayVault, the vault credits the RelayLedger through the Inbox, the app contract requests a relay, the ledger sends the request message to the Outbox, the relayer executes through the RelayExecutor, which calls the target and stores a receipt, and the relayer claims from the vault, which consumes the request message, reads the receipt and pays the relayer in AZTEC.</title>
 <style>
   text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif; }
   .bg { fill: #ffffff; }

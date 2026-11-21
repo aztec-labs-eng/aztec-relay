@@ -47,11 +47,28 @@ The same version appears in four places, and they move together: `aztec-toolchai
 of `.github/actions/setup-aztec-toolchain`, the `aztec` git tag in `noir-projects/*/Nargo.toml`, and the
 `@aztec-labs/*` and `@aztec-foundation/*` versions in `l1-contracts/package.json` and `yarn-project/`.
 
+## Simplicity
+
+Keep the code simple and free of excessive abstractions.
+
+## Noir contracts
+
+Private execution is cheaper than public execution: the user proves it, and it costs no public gas. Whatever can run
+in private runs there. A public function does only what needs public state, such as reading and writing an app's
+balance.
+
+## Tests
+
+Do not write unit tests in Noir, forge or jest. The e2e tests are the only tests, one per case. Every test deposits
+on L1 and credits on L2 in its setup.
+
 ## GitHub workflows
 
 All GitHub workflows must use only pinned GitHub Actions: `uses: owner/repo@<full commit SHA> # vX.Y.Z`.
 
-## Solidity comments
+## Comments and docs
+
+Do not write doc comments: no TSDoc or Noir doc comments.
 
 Do not write comments in Solidity files, other than the license header before `pragma`. Only humans write code
 comments in Solidity files.

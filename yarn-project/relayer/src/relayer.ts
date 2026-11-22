@@ -29,32 +29,25 @@ import {
 } from '@aztec-relay/relay-lib';
 
 import {
-  type Account,
   type Address,
   type Chain,
-  type Client,
   type Hex,
-  type PublicActions,
-  type RpcSchema,
+  type PublicClient,
   type TransactionReceipt,
   type Transport,
-  type WalletActions,
+  encodeFunctionData,
   isAddressEqual,
   parseAbi,
   parseEventLogs,
 } from 'viem';
 
-export type RelayerL1Client = Client<
-  Transport,
-  Chain,
-  Account,
-  RpcSchema | undefined,
-  PublicActions<Transport, Chain> & WalletActions<Chain, Account>
->;
+import type { L1Submitter, L1Tx } from './l1_submitter.js';
 
 export interface RelayerConfig {
   node: AztecNode;
-  l1: RelayerL1Client;
+  // Every read goes here. The submitter chooses where a tx goes.
+  l1: PublicClient<Transport, Chain>;
+  submitter: L1Submitter;
   ledger: AztecAddress;
   vault: Address;
   pollIntervalMs?: number;
@@ -88,6 +81,7 @@ export class Relayer {
   private readonly pending = new Map<Hex, TrackedRequest>();
   private readonly executed = new Map<Hex, TrackedRequest & { receipt: ReceiptWitness }>();
   private readonly loop: RunningPromise;
+  private readonly inFlight: Promise<void>[] = [];
   private scanned?: L2BlockId;
   private l1Context?: {
     executor: Address;
@@ -106,13 +100,22 @@ export class Relayer {
   }
 
   stop(): Promise<void> {
+    this.config.submitter.stop();
     return this.loop.stop();
   }
 
   async runOnce(): Promise<void> {
     await this.#sync();
-    await this.#execute();
-    await this.#claim();
+    try {
+      // The txs of one poll go out back to back, at serial nonces. The claim goes first: when a tx dies under
+      // Flashbots Protect, the later nonces of its poll cannot land either, and a claim is the least likely to die.
+      // A claim that fails must not hold the executions back.
+      await this.#claim().catch(err => this.log.warn(`Cannot claim now: ${String(err)}`));
+      await this.#execute();
+    } finally {
+      // The poll ends when each of its txs is in a block or dead, so the next poll starts from the nonce of the chain.
+      await Promise.all(this.inFlight.splice(0));
+    }
   }
 
   async #context() {
@@ -229,7 +232,7 @@ export class Relayer {
   }
 
   async #executeOne(tracked: TrackedRequest): Promise<void> {
-    const { node, l1, vault } = this.config;
+    const { node, l1, submitter, vault } = this.config;
     const { executor } = await this.#context();
     const { id, request, params } = tracked;
 
@@ -250,7 +253,7 @@ export class Relayer {
     // One quote prices the payment and the cost. A simulation without fees runs with a base fee of zero on some
     // nodes, and then prices the gas at zero.
     const quote = await this.#quote();
-    const sender = { account: l1.account, ...quote.fees };
+    const sender = { account: submitter.address, ...quote.fees };
 
     if (requestWitness) {
       const execution = { request, prefix: params.calldata, suffix, outbox: toOutboxWitness(requestWitness) };
@@ -263,9 +266,10 @@ export class Relayer {
       const { result: payment } = await l1.simulateContract({ ...call, ...sender });
       const gas = await l1.estimateContractGas({ ...call, ...sender });
       if (this.#covers(id, payment, gas, quote)) {
-        await this.#send(await l1.writeContract({ ...call, ...sender, gas: (gas * GAS_LIMIT_BUFFER_PERCENT) / 100n }));
-        this.pending.delete(id);
-        this.log.info(`Executed and claimed relay request ${id} for ${payment} AZTEC wei`);
+        await this.#send({ to: vault, data: encodeFunctionData(call), gas: withBuffer(gas), ...quote.fees }, () => {
+          this.pending.delete(id);
+          this.log.info(`Executed and claimed relay request ${id} for ${payment} AZTEC wei`);
+        });
       }
       return;
     }
@@ -290,31 +294,32 @@ export class Relayer {
     if (!this.#covers(id, payment, gas + CLAIM_GAS_ALLOWANCE, quote)) {
       return;
     }
-    const { logs } = await this.#send(
-      await l1.writeContract({ ...call, ...sender, gas: (gas * GAS_LIMIT_BUFFER_PERCENT) / 100n }),
+    await this.#send(
+      { to: executor, data: encodeFunctionData(call), gas: withBuffer(gas), ...quote.fees },
+      ({ logs }) => {
+        // The target can emit logs that look like the executor's, and it can call the executor itself. Only the
+        // executor's batch for this account is the receipt, and its root is the leaf of the one call.
+        const own = logs.filter(log => isAddressEqual(log.address, executor));
+        const root = parseEventLogs({ abi: RelayExecutorAbi, eventName: 'BatchExecuted', logs: own }).find(log =>
+          isAddressEqual(log.args.relayer, submitter.address),
+        )?.args.receiptsRoot;
+        const gasUsed = parseEventLogs({ abi: RelayExecutorAbi, eventName: 'CallExecuted', logs: own })
+          .map(log => log.args.gasUsed)
+          .find(used => receiptLeaf(id, request.target, request.calldataHash, request.gas, used) === root);
+        this.pending.delete(id);
+        if (root === undefined || gasUsed === undefined) {
+          throw new Error(`The transaction that ran relay request ${id} has no receipt for it`);
+        }
+        this.executed.set(id, { ...tracked, receipt: { receiptsRoot: root, gasUsed, leafIndex: 0n, path: [] } });
+        this.log.info(`Executed relay request ${id}`);
+      },
     );
-
-    // The target can emit logs that look like the executor's, and it can call the executor itself. Only the
-    // executor's batch for this account is the receipt, and its root is the leaf of the one call.
-    const own = logs.filter(log => isAddressEqual(log.address, executor));
-    const root = parseEventLogs({ abi: RelayExecutorAbi, eventName: 'BatchExecuted', logs: own }).find(log =>
-      isAddressEqual(log.args.relayer, l1.account.address),
-    )?.args.receiptsRoot;
-    const gasUsed = parseEventLogs({ abi: RelayExecutorAbi, eventName: 'CallExecuted', logs: own })
-      .map(log => log.args.gasUsed)
-      .find(used => receiptLeaf(id, request.target, request.calldataHash, request.gas, used) === root);
-    this.pending.delete(id);
-    if (root === undefined || gasUsed === undefined) {
-      throw new Error(`The transaction that ran relay request ${id} has no receipt for it`);
-    }
-    this.executed.set(id, { ...tracked, receipt: { receiptsRoot: root, gasUsed, leafIndex: 0n, path: [] } });
-    this.log.info(`Executed relay request ${id}`);
   }
 
   async #claim(): Promise<void> {
-    const { node, l1, vault } = this.config;
+    const { node, l1, submitter, vault } = this.config;
     const { outbox } = await this.#context();
-    const call = { address: vault, abi: RelayVaultAbi, functionName: 'claim' } as const;
+    const call = { address: vault, abi: RelayVaultAbi, functionName: 'claim', account: submitter.address } as const;
     const ids: Hex[] = [];
     const claims = [];
     for (const { id, request, txHash, leaf, receipt } of this.executed.values()) {
@@ -336,7 +341,7 @@ export class Relayer {
       const claim = { request, outbox: toOutboxWitness(witness), receipt };
       try {
         // One claim that reverts must not block the others. It stays for the next poll.
-        await l1.simulateContract({ ...call, args: [[claim]], account: l1.account });
+        await l1.simulateContract({ ...call, args: [[claim]] });
       } catch (err) {
         this.log.warn(`Relay request ${id} cannot be claimed now: ${String(err)}`);
         continue;
@@ -347,11 +352,17 @@ export class Relayer {
     if (claims.length === 0) {
       return;
     }
-    await this.#send(await l1.writeContract({ ...call, args: [claims] }));
-    for (const id of ids) {
-      this.executed.delete(id);
-    }
-    this.log.info(`Claimed ${claims.length} relay requests`);
+    const [gas, fees] = await Promise.all([
+      l1.estimateContractGas({ ...call, args: [claims] }),
+      l1.estimateFeesPerGas(),
+    ]);
+    const data = encodeFunctionData({ ...call, args: [claims] });
+    await this.#send({ to: vault, data, gas: withBuffer(gas), ...fees }, () => {
+      for (const id of ids) {
+        this.executed.delete(id);
+      }
+      this.log.info(`Claimed ${claims.length} relay requests`);
+    });
   }
 
   async #quote(): Promise<Quote> {
@@ -374,11 +385,24 @@ export class Relayer {
     return paymentInEth >= cost;
   }
 
-  async #send(hash: Hex): Promise<TransactionReceipt> {
-    const receipt = await this.config.l1.waitForTransactionReceipt({ hash });
-    if (receipt.status !== 'success') {
-      throw new Error(`L1 transaction ${hash} reverted`);
-    }
-    return receipt;
+  // Sends the tx and returns, so the next tx of the poll can go out. `onSuccess` runs when the tx is in a block. A
+  // tx that reverts or dies changes nothing, so the next poll tries again.
+  async #send(tx: L1Tx, onSuccess: (receipt: TransactionReceipt) => void): Promise<void> {
+    const { hash, receipt } = await this.config.submitter.send(tx);
+    this.inFlight.push(
+      receipt
+        .then(mined => {
+          if (mined?.status === 'success') {
+            onSuccess(mined);
+          } else {
+            this.log.warn(`L1 transaction ${hash} ${mined ? 'reverted' : 'can no longer land'}`);
+          }
+        })
+        .catch(err => this.log.warn(`L1 transaction ${hash} has no outcome: ${String(err)}`)),
+    );
   }
+}
+
+function withBuffer(gas: bigint): bigint {
+  return (gas * GAS_LIMIT_BUFFER_PERCENT) / 100n;
 }

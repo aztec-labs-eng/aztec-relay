@@ -20,12 +20,21 @@ import {
   receiptTree,
   toRequestRelayArgs,
 } from '@aztec-relay/relay-lib';
-import type { Relayer } from '@aztec-relay/relayer';
+import { FlashbotsSubmitter, type Relayer } from '@aztec-relay/relayer';
 
 import { randomBytes } from 'node:crypto';
-import { encodeFunctionData, parseEventLogs, slice, toFunctionSelector, toHex } from 'viem';
+import {
+  type Hex,
+  custom,
+  encodeFunctionData,
+  keccak256,
+  parseEventLogs,
+  slice,
+  toFunctionSelector,
+  toHex,
+} from 'viem';
 
-import { CLAIM_WINDOW, RelaySetup, type SentRequest } from './test_utils/relay_setup.js';
+import { CLAIM_WINDOW, L1_POLLING_INTERVAL_MS, RelaySetup, type SentRequest } from './test_utils/relay_setup.js';
 
 const DEPOSIT = 400n * 10n ** 18n;
 // Covers what the gas payment does not: the relayer's overhead around the call, its claim, and its priority fee.
@@ -117,6 +126,54 @@ describe('relay', () => {
     expect(gasCost).toBeLessThan(maxGasPayment(sent.request));
     expect(await t.aztecBalance(t.relayerAddress)).toEqual(relayerBalance + gasCost + sent.request.tip);
     expect(await t.remainder()).toEqual(remainder + maxGasPayment(sent.request) - gasCost);
+  });
+
+  it('dropped transaction', async () => {
+    // The endpoint takes the first tx and never includes it, as Flashbots Protect does with a tx that would revert.
+    const blockRange = 2;
+    let dropped: { hash: Hex; block: bigint } | undefined;
+    const endpoint = custom({
+      request: async ({ method, params }: { method: string; params: [Hex] }) => {
+        if (dropped === undefined) {
+          dropped = { hash: keccak256(params[0]), block: await t.l1.getBlockNumber({ cacheTime: 0 }) };
+          return dropped.hash;
+        }
+        return await t.l1.transport.request({ method, params });
+      },
+    });
+    relayer = t.startRelayer(
+      new FlashbotsSubmitter(t.relayerL1, t.relayerAccount, blockRange, endpoint, L1_POLLING_INTERVAL_MS),
+    );
+    const relayerBalance = await t.aztecBalance(t.relayerAddress);
+    const nonce = await t.l1.getTransactionCount({ address: t.relayerAddress });
+
+    const sent = await t.requestRelay(await sweepParams());
+    const { hash, block } = await retryUntil(() => Promise.resolve(dropped), 'transaction sent', 60, 0.5);
+
+    // Protect can include the tx up to block `block + 1 + blockRange`. Only after that block does the relayer give
+    // the tx up and send the request again, at the same nonce.
+    await retryUntil(
+      async () => {
+        await t.mineL1Block();
+        return await isSwept(sent.params);
+      },
+      'request executed',
+      60,
+      0.5,
+    );
+    const [executed] = await t.l1.getContractEvents({
+      address: t.executor,
+      abi: RelayExecutorAbi,
+      eventName: 'CallExecuted',
+      args: { requestId: sent.id },
+      fromBlock: block,
+    });
+    expect(executed.transactionHash).not.toEqual(hash);
+    expect(executed.blockNumber).toBeGreaterThan(block + 1n + BigInt(blockRange));
+    expect(await t.l1.getTransactionCount({ address: t.relayerAddress })).toEqual(nonce + 1);
+
+    await t.prove(sent.receipt);
+    await retryUntil(async () => (await t.aztecBalance(t.relayerAddress)) > relayerBalance, 'claimed', 60, 0.5);
   });
 
   const prepareExit = async () => {

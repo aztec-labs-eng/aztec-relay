@@ -33,23 +33,28 @@ import {
   toRelayRequest,
   toRequestRelayArgs,
 } from '@aztec-relay/relay-lib';
-import { Relayer } from '@aztec-relay/relayer';
+import { type L1Submitter, PublicSubmitter, Relayer } from '@aztec-relay/relayer';
 
 import {
   type Address,
+  type Chain,
   type Hex,
+  type PublicClient,
   type TransactionReceipt,
+  type Transport,
+  createPublicClient,
   erc20Abi,
   getContractAddress,
+  http,
   isAddressEqual,
   maxUint256,
   parseEventLogs,
 } from 'viem';
-import { privateKeyToAccount } from 'viem/accounts';
+import { type PrivateKeyAccount, privateKeyToAccount } from 'viem/accounts';
 
 // Anvil accounts 0 and 2 belong to the sequencer and the prover.
 const RELAYER_ACCOUNT_INDEX = 3;
-const L1_POLLING_INTERVAL_MS = 250;
+export const L1_POLLING_INTERVAL_MS = 250;
 
 export const CLAIM_WINDOW = 3600n;
 
@@ -72,7 +77,8 @@ export class RelaySetup {
   private constructor(
     readonly context: EndToEndContext,
     readonly l1: ExtendedViemWalletClient,
-    readonly relayerL1: ExtendedViemWalletClient,
+    readonly relayerL1: PublicClient<Transport, Chain>,
+    readonly relayerAccount: PrivateKeyAccount,
     readonly app: AztecAddress,
     readonly ledger: RelayLedgerContract,
     readonly vault: Address,
@@ -85,15 +91,15 @@ export class RelaySetup {
   static async create(): Promise<RelaySetup> {
     const context = await setup(1, { ...AUTOMINE_E2E_OPTS, anvilPort: 0 });
     const { l1Client: setupClient, l1ContractAddresses } = context.deployL1ContractsValues;
-    const client = (index: number) =>
-      createExtendedL1Client(
-        context.config.l1RpcUrls,
-        privateKeyToAccount(`0x${getPrivateKeyFromIndex(index)!.toString('hex')}`),
-        setupClient.chain,
-        L1_POLLING_INTERVAL_MS,
-      );
-    const l1 = client(L1_DIRECT_WRITE_ACCOUNT_INDEX);
-    const relayerL1 = client(RELAYER_ACCOUNT_INDEX);
+    const account = (index: number) => privateKeyToAccount(`0x${getPrivateKeyFromIndex(index)!.toString('hex')}`);
+    const l1 = createExtendedL1Client(
+      context.config.l1RpcUrls,
+      account(L1_DIRECT_WRITE_ACCOUNT_INDEX),
+      setupClient.chain,
+      L1_POLLING_INTERVAL_MS,
+    );
+    const relayerL1 = createPublicClient({ chain: setupClient.chain, transport: http(context.config.l1RpcUrls[0]) });
+    const relayerAccount = account(RELAYER_ACCOUNT_INDEX);
     const app = context.accounts[0];
 
     const deploy = async (abi: readonly unknown[], bytecode: Hex, args: readonly unknown[] = []) =>
@@ -143,7 +149,7 @@ export class RelaySetup {
 
     const rollupVersion = await l1.readContract({ address: vault, abi: RelayVaultAbi, functionName: 'VERSION' });
     const domain = { ledger: ledger.address, vault, rollupVersion, chainId: BigInt(l1.chain.id) };
-    return new RelaySetup(context, l1, relayerL1, app, ledger, vault, executor, sweeper, aztec, domain);
+    return new RelaySetup(context, l1, relayerL1, relayerAccount, app, ledger, vault, executor, sweeper, aztec, domain);
   }
 
   async teardown(): Promise<void> {
@@ -151,13 +157,16 @@ export class RelaySetup {
   }
 
   get relayerAddress(): Address {
-    return this.relayerL1.account.address;
+    return this.relayerAccount.address;
   }
 
-  startRelayer(): Relayer {
+  startRelayer(
+    submitter: L1Submitter = new PublicSubmitter(this.relayerL1, this.relayerAccount, L1_POLLING_INTERVAL_MS),
+  ): Relayer {
     const relayer = new Relayer({
       node: this.context.aztecNode,
       l1: this.relayerL1,
+      submitter,
       ledger: this.ledger.address,
       vault: this.vault,
       pollIntervalMs: 500,
@@ -168,6 +177,10 @@ export class RelaySetup {
 
   sendL1(hash: Hex): Promise<TransactionReceipt> {
     return mined(this.l1, hash);
+  }
+
+  async mineL1Block(): Promise<void> {
+    await this.context.ethCheatCodes.mine();
   }
 
   async l1Time(): Promise<bigint> {

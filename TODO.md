@@ -4,14 +4,12 @@ This plan covers what needs to get done until we get the new relayers to prod an
 
 ## Tasks in this repo
 
-- AR1 - Finish the precondition tx hash work
-- AR2 - Finish 2 submitters work
-- AR3 - Test it all really works post-glamsterdam
-- AR4 - Support various payload sizes in RelayLedger.nr and the rest
-- AR5 - Have relayer retain the necessary state across restarts
+- AR1 - Test it all really works post-glamsterdam
+- AR2 - Support various payload sizes in RelayLedger.nr and the rest
+- AR3 - Have relayer retain the necessary state across restarts
     - Could we afford not having a real db and just recover info from chain? Maybe we could store just the cursor?
-- AR6 - Figure out deployments, how the relayer code is released and run by the relayer operators (include operator runbook)
-- AR7 - Figure out from where the apps are supposed to obtain the contract addresses
+- AR4 - Figure out deployments, how the relayer code is released and run by the relayer operators (include operator runbook)
+- AR5 - Figure out from where the apps are supposed to obtain the contract addresses
 
 ## zk.money/oxide tasks
 

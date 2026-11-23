@@ -54,6 +54,7 @@ async function main() {
     submitter,
     ledger: AztecAddress.fromStringUnsafe(env('RELAY_LEDGER')),
     vault: env('RELAY_VAULT') as Address,
+    statePath: env('RELAYER_STATE_PATH'),
   });
   relayer.start();
   process.once('SIGINT', () => void relayer.stop());

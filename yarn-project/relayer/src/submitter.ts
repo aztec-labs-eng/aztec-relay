@@ -31,7 +31,7 @@ export interface L1Tx {
 export interface SentL1Tx {
   hash: Hex;
   // Resolves with the receipt when the tx is in a block, reverted or not. Resolves with `undefined` when the tx can
-  // no longer land.
+  // no longer land. Rejects when the submitter stops first: the tx can still land.
   receipt: Promise<TransactionReceipt | undefined>;
 }
 
@@ -56,12 +56,13 @@ export abstract class Submitter {
     return this.account.address;
   }
 
-  // Ends the waits for the txs in flight. Their receipts resolve with `undefined`.
+  // Ends the waits for the txs in flight. Their receipts reject.
   stop(): void {
     this.#stopped = true;
   }
 
-  async send(tx: L1Tx): Promise<SentL1Tx> {
+  // `onSigned` runs before the broadcast, so the caller can record the tx before it can land.
+  async send(tx: L1Tx, onSigned?: (hash: Hex) => void): Promise<SentL1Tx> {
     if (this.#stopped) {
       throw new Error('The submitter is stopped');
     }
@@ -73,6 +74,7 @@ export abstract class Submitter {
     const nonce = this.#nonce;
     const raw = await this.account.signTransaction({ ...tx, nonce, chainId: this.l1.chain.id, type: 'eip1559' });
     const hash = keccak256(raw);
+    onSigned?.(hash);
     try {
       await this.broadcast(raw);
     } catch (err) {
@@ -113,6 +115,7 @@ export abstract class Submitter {
       }
       await sleep(this.pollIntervalMs);
     }
+    throw new Error('The submitter stopped before the L1 transaction settled');
   }
 
   // Reads the receipt of a tx once the chain has used its nonce. No receipt means that another tx took the nonce.

@@ -4,7 +4,7 @@ Apps on Aztec L2 pay relayers to run calls on L1, and the relayers get AZTEC on 
 
 ## How it works
 
-See [SPEC.md](SPEC.md)
+See [SPEC.md](SPEC.md). To run a relayer, see [yarn-project/relayer/README.md](yarn-project/relayer/README.md).
 
 ## Development
 

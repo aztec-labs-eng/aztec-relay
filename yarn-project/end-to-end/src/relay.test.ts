@@ -14,13 +14,14 @@ import { MockSweeperAbi, RelayExecutorAbi, RelayVaultAbi } from '@aztec-relay/l1
 import {
   RELAY_CALLDATA_SIZES,
   type RelayRequestParams,
+  computeRequestId,
   gasPayment,
   maxCost,
   maxGasPayment,
   receiptLeaf,
   receiptTree,
 } from '@aztec-relay/relay-lib';
-import { FlashbotsSubmitter, type Relayer } from '@aztec-relay/relayer';
+import { FlashbotsSubmitter, type Relayer, loadExecuted } from '@aztec-relay/relayer';
 
 import { randomBytes } from 'node:crypto';
 import {
@@ -85,6 +86,17 @@ describe('relay', () => {
       functionName: 'swept',
       args: [slice(params.calldata, 4, 36)],
     });
+
+  const isClaimed = async (sent: SentRequest) =>
+    (
+      await t.l1.getContractEvents({
+        address: t.vault,
+        abi: RelayVaultAbi,
+        eventName: 'Claimed',
+        args: { requestId: sent.id, relayer: t.relayerAddress },
+        fromBlock: 0n,
+      })
+    ).length > 0;
 
   const refund = async (sent: SentRequest) =>
     ({
@@ -180,9 +192,9 @@ describe('relay', () => {
         return await t.l1.transport.request({ method, params });
       },
     });
-    relayer = t.startRelayer(
-      new FlashbotsSubmitter(t.relayerL1, t.relayerAccount, blockRange, endpoint, L1_POLLING_INTERVAL_MS),
-    );
+    relayer = t.startRelayer({
+      submitter: new FlashbotsSubmitter(t.relayerL1, t.relayerAccount, blockRange, endpoint, L1_POLLING_INTERVAL_MS),
+    });
     const relayerBalance = await t.aztecBalance(t.relayerAddress);
     const nonce = await t.l1.getTransactionCount({ address: t.relayerAddress });
 
@@ -213,6 +225,57 @@ describe('relay', () => {
 
     await t.prove(sent.receipt);
     await retryUntil(async () => (await t.aztecBalance(t.relayerAddress)) > relayerBalance, 'claimed', 60, 0.5);
+  });
+
+  it('restart', async () => {
+    const statePath = t.newStatePath();
+    relayer = t.startRelayer({ statePath });
+    const sent = await t.requestRelay(await sweepParams());
+    await retryUntil(() => isSwept(sent.params), 'request executed', 60, 0.5);
+    await relayer.stop();
+
+    // The request is now in a proven block, so the scan cannot find it, and the claim can only come from the file.
+    await t.prove(sent.receipt);
+    relayer = t.startRelayer({ statePath });
+    await retryUntil(() => isClaimed(sent), 'claimed', 60, 0.5);
+
+    const executed = await t.l1.getContractEvents({
+      address: t.executor,
+      abi: RelayExecutorAbi,
+      eventName: 'CallExecuted',
+      args: { requestId: sent.id },
+      fromBlock: 0n,
+    });
+    expect(executed).toHaveLength(1);
+  });
+
+  it('stop in flight', async () => {
+    // The endpoint holds the `executeBatch` tx, and the relayer stops while it waits for the tx.
+    const statePath = t.newStatePath();
+    let held: { raw: Hex; recorded: boolean } | undefined;
+    const endpoint = custom({
+      request: ({ params: [raw] }: { params: [Hex] }) => {
+        const hash = keccak256(raw);
+        held = { raw, recorded: loadExecuted(statePath).some(({ l1TxHash }) => l1TxHash === hash) };
+        return Promise.resolve(hash);
+      },
+    });
+    relayer = t.startRelayer({
+      submitter: new FlashbotsSubmitter(t.relayerL1, t.relayerAccount, 100, endpoint, L1_POLLING_INTERVAL_MS),
+      statePath,
+    });
+    const sent = await t.requestRelay(await sweepParams());
+    const { raw, recorded } = await retryUntil(() => Promise.resolve(held), 'transaction sent', 60, 0.5);
+    await relayer.stop();
+    // The record was on disk when the endpoint received the tx.
+    expect(recorded).toBe(true);
+
+    // The tx lands after the stop.
+    await t.sendL1(await t.l1.sendRawTransaction({ serializedTransaction: raw }));
+    expect(await isSwept(sent.params)).toBe(true);
+    await t.prove(sent.receipt);
+    relayer = t.startRelayer({ statePath });
+    await retryUntil(() => isClaimed(sent), 'claimed', 60, 0.5);
   });
 
   const prepareExit = async () => {
@@ -437,5 +500,20 @@ describe('relay', () => {
     const effect = await t.context.aztecNode.getTxEffect(receipt.txHash);
     expect(effect!.data.l2ToL1Msgs).toEqual([]);
     expect(await t.ledgerBalance()).toEqual(balance);
+  });
+
+  // Last: the warp can prune the unproven chain.
+  it('unproven past the claim window', async () => {
+    const statePath = t.newStatePath();
+    relayer = t.startRelayer({ statePath });
+    const sent = await t.requestRelay(await sweepParams());
+    await retryUntil(() => isSwept(sent.params), 'request executed', 60, 0.5);
+    // The relayer can also run an unproven request of an earlier test.
+    expect(loadExecuted(statePath).map(({ request }) => computeRequestId(request))).toContain(sent.id);
+
+    // The warp's L1 block comes with an empty checkpoint, which fails on an unproven chain, so the test mines it.
+    await t.warpL1To(sent.request.deadline + CLAIM_WINDOW + 1n);
+    await t.mineL1Block();
+    await retryUntil(() => Promise.resolve(loadExecuted(statePath).length === 0), 'record deleted', 60, 0.5);
   });
 });

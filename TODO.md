@@ -4,8 +4,6 @@ This plan covers what needs to get done until we get the new relayers to prod an
 
 ## Tasks in this repo
 
-- AR1 - Have relayer retain the necessary state across restarts
-    - Could we afford not having a real db and just recover info from chain? Maybe we could store just the cursor?
 - AR2 - Figure out deployments, how the relayer code is released and run by the relayer operators (include operator runbook)
 - AR3 - Figure out from where the apps are supposed to obtain the contract addresses
 

@@ -35,6 +35,10 @@ import {
 } from '@aztec-relay/relay-lib';
 import { PublicSubmitter, Relayer, type Submitter } from '@aztec-relay/relayer';
 
+import { randomUUID } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import {
   type Address,
   type Chain,
@@ -86,6 +90,7 @@ export class RelaySetup {
     readonly sweeper: Address,
     readonly aztec: Address,
     readonly domain: MessageDomain,
+    private readonly stateDir: string,
   ) {}
 
   static async create(): Promise<RelaySetup> {
@@ -151,26 +156,47 @@ export class RelaySetup {
 
     const rollupVersion = await l1.readContract({ address: vault, abi: RelayVaultAbi, functionName: 'VERSION' });
     const domain = { ledger: ledger.address, vault, rollupVersion, chainId: BigInt(l1.chain.id) };
-    return new RelaySetup(context, l1, relayerL1, relayerAccount, app, ledger, vault, executor, sweeper, aztec, domain);
+    const stateDir = mkdtempSync(join(tmpdir(), 'aztec-relay-'));
+    return new RelaySetup(
+      context,
+      l1,
+      relayerL1,
+      relayerAccount,
+      app,
+      ledger,
+      vault,
+      executor,
+      sweeper,
+      aztec,
+      domain,
+      stateDir,
+    );
   }
 
   async teardown(): Promise<void> {
     await this.context.teardown();
+    rmSync(this.stateDir, { recursive: true, force: true });
   }
 
   get relayerAddress(): Address {
     return this.relayerAccount.address;
   }
 
-  startRelayer(
-    submitter: Submitter = new PublicSubmitter(this.relayerL1, this.relayerAccount, L1_POLLING_INTERVAL_MS),
-  ): Relayer {
+  newStatePath(): string {
+    return join(this.stateDir, `${randomUUID()}.json`);
+  }
+
+  startRelayer({
+    submitter = new PublicSubmitter(this.relayerL1, this.relayerAccount, L1_POLLING_INTERVAL_MS),
+    statePath = this.newStatePath(),
+  }: { submitter?: Submitter; statePath?: string } = {}): Relayer {
     const relayer = new Relayer({
       node: this.context.aztecNode,
       l1: this.relayerL1,
       submitter,
       ledger: this.ledger.address,
       vault: this.vault,
+      statePath,
       pollIntervalMs: 500,
     });
     relayer.start();

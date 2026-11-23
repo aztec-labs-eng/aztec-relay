@@ -59,3 +59,6 @@ We have agents so maybe having the rollout have 2 parts is a waste of time and w
 
 PROMPT TO TRY:
 I want to try swarm riding as described in https://www.paradigm.xyz/writing/swarms to finish all the work described in TODO.md (including latency tips) that is relevant to this repo. Propose a plan that will leverage latest swarm riding best practices to achieve it all in the best possible manner and write the plan into an md file in the repo root.
+
+## Followup work
+- Sanctions screening

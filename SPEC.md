@@ -20,14 +20,14 @@ A request names one L1 call and caps what the app pays for it.
 | `app` | The L2 contract that pays. The ledger sets it to its caller. |
 | `target` | The L1 contract to call. |
 | `calldataHash` | The `sha256ToField` hash of the calldata that the app fixes. A relayer can append to that calldata. |
-| `gas` | The gas that the call gets. |
+| `gasLimit` | The gas limit of the call. |
 | `maxAztecPerGas` | The most AZTEC that the app pays per unit of gas. |
 | `tip` | The AZTEC that the relayer gets on top of the gas payment. |
 | `deadline` | The L1 timestamp after which the call cannot run. |
 | `salt` | Tells apart two requests that are otherwise equal. |
 
 The request id is `sha256ToField(abi.encode(request))`, with the fields in this order. The ledger nullifies the id,
-so it rejects a request that repeats. A request costs at most `gas * maxAztecPerGas + tip`.
+so it rejects a request that repeats. A request costs at most `gasLimit * maxAztecPerGas + tip`.
 
 ## Terminology
 
@@ -55,7 +55,7 @@ payment to the relayer.
    ledger's public call never reads. They never reach blobs, so they cost no DA gas. A relayer fetches them from a
    node before the tx is finalized.
 3. **Execute.** A relayer calls `executeBatch` on the executor with one or more requests. For each, the executor
-   checks the deadline, calls the target with `gas`, and measures the gas that the call used. One failed call
+   checks the deadline, calls the target with `gasLimit`, and measures the gas that the call used. One failed call
    reverts the whole batch, so a failed call is never paid. The executor writes one storage slot for the batch,
    which commits to a [receipt](#receipts) per call.
 4. **Claim.** A proof puts the request message in the Outbox. The relayer then calls `claim` on the vault with a
@@ -86,7 +86,7 @@ the calldata. Any other call runs once the request is in a proposed block. No co
 ## Receipts
 
 A call can run before a proof puts its request message in the Outbox, so the vault pays the relayer later, against
-a receipt. A receipt binds the request id, the target, the calldata hash, `gas` and the gas used.
+a receipt. A receipt binds the request id, the target, the calldata hash, `gasLimit` and the gas used.
 
 If the request's block is dropped or pruned, the request message never reaches the Outbox, and the relayer is paid
 only if the app sends the same request again. This risk is accepted. Once sequencers relay, the proposer and the
@@ -97,10 +97,10 @@ When the request message is already in the Outbox, `executeAndClaim` runs and pa
 ## Payment
 
 ```
-gasUsed    = min(measured gas, gas)
-gasPayment = min(ceil(gasUsed * baseFee * 1e12 / ethPerFeeAsset), gasUsed * maxAztecPerGas)
-payment    = gasPayment + tip
-change     = gas * maxAztecPerGas - gasPayment
+gasUsed    = min(measuredGas, request.gasLimit)
+gasPayment = min(ceil(gasUsed * baseFee * 1e12 / ethPerFeeAsset), gasUsed * request.maxAztecPerGas)
+payment    = gasPayment + request.tip
+change     = request.gasLimit * request.maxAztecPerGas - gasPayment
 ```
 
 The relayer gets `payment`, and the app's remainder gets `change`.
@@ -108,8 +108,9 @@ The relayer gets `payment`, and the app's remainder gets `change`.
 `baseFee` is the block's base fee in wei. `ethPerFeeAsset` is the rollup's `getEthPerFeeAsset`: the price of one
 AZTEC in ETH, times 1e12. The executor reads both when the call runs, so execution fixes the payment in AZTEC.
 
-The measured gas covers only the target call. The tip has to cover the rest: the executor's overhead, the claim and
-the priority fee.
+`measuredGas` is the gas that the executor measures around its call to the target. It includes the `CALL` opcode's
+own cost, so it can exceed `request.gasLimit`. It covers nothing else, so the tip has to cover the rest: the
+executor's overhead, the claim and the priority fee.
 
 ## Relayer
 
@@ -118,8 +119,9 @@ request when the payment covers its L1 cost, and tries the others again until th
 
 It simulates each batch first. A call can still pass in simulation and revert on L1: a malicious app can build one
 that does, and another relayer can run the request first. The reverted transaction costs the relayer gas. A relayer
-avoids that by sending through an endpoint that drops reverting transactions, such as Flashbots Protect.
+avoids that by sending through Flashbots Protect endpoint that drops reverting transactions.
 
-A relayer keeps a batch transaction at or under 2^24 gas. Above that, EIP-8037 lets a call pay for new state out of
-gas that `gasleft()` does not count, and the relayer is underpaid. The same EIP can hand gas back during a call, so
-the executor floors the measured gas at zero.
+A relayer sends no transaction above 2^24 gas, so that `gasleft()` sees all the gas a call spends (EIP-8037). A
+request whose `gasLimit` does not fit in such a transaction is never relayed.
+
+There will be multiple relayers in competition with each other. Hence we do not need to worry about relaying liveness, and a relayer can treat each relay request as an ephemeral piece of data.

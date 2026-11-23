@@ -73,8 +73,13 @@ const OUTBOX_ABI = parseAbi([
   'function hasMessageBeenConsumedAtEpoch(uint256 epoch, uint256 leafId) view returns (bool)',
 ]);
 const GAS_LIMIT_BUFFER_PERCENT = 120n;
+// The most gas that a tx of the relayer gets: the cap of EIP-7825. With EIP-8037, a tx with more pays for new state
+// out of gas that `gasleft()` does not count, and the executor measures less than the call cost.
+const MAX_TX_GAS = 2n ** 24n;
 // What a later `claim` of one request can cost: about 88k gas, plus three storage slots that may be new.
 const CLAIM_GAS_ALLOWANCE = 150_000n;
+// As many claims as fit one tx under the gas cap.
+const MAX_CLAIMS_PER_TX = Number(MAX_TX_GAS / withBuffer(CLAIM_GAS_ALLOWANCE));
 
 export class Relayer {
   private readonly log = createLogger('aztec-relay:relayer');
@@ -253,7 +258,9 @@ export class Relayer {
     // One quote prices the payment and the cost. A simulation without fees runs with a base fee of zero on some
     // nodes, and then prices the gas at zero.
     const quote = await this.#quote();
-    const sender = { account: submitter.address, ...quote.fees };
+    // The simulation runs at the gas cap. A node's default is above it, and there the executor would measure less
+    // than it does in the tx.
+    const sender = { account: submitter.address, gas: MAX_TX_GAS, ...quote.fees };
 
     if (requestWitness) {
       const execution = { request, prefix: params.calldata, suffix, outbox: toOutboxWitness(requestWitness) };
@@ -319,7 +326,14 @@ export class Relayer {
   async #claim(): Promise<void> {
     const { node, l1, submitter, vault } = this.config;
     const { outbox } = await this.#context();
-    const call = { address: vault, abi: RelayVaultAbi, functionName: 'claim', account: submitter.address } as const;
+    // The estimate fails above the gas cap, so no claim tx goes out with less gas than it needs.
+    const call = {
+      address: vault,
+      abi: RelayVaultAbi,
+      functionName: 'claim',
+      account: submitter.address,
+      gas: MAX_TX_GAS,
+    } as const;
     const ids: Hex[] = [];
     const claims = [];
     for (const { id, request, txHash, leaf, receipt } of this.executed.values()) {
@@ -348,6 +362,10 @@ export class Relayer {
       }
       ids.push(id);
       claims.push(claim);
+      // The other claims go in the next poll.
+      if (claims.length === MAX_CLAIMS_PER_TX) {
+        break;
+      }
     }
     if (claims.length === 0) {
       return;
@@ -404,5 +422,6 @@ export class Relayer {
 }
 
 function withBuffer(gas: bigint): bigint {
-  return (gas * GAS_LIMIT_BUFFER_PERCENT) / 100n;
+  const buffered = (gas * GAS_LIMIT_BUFFER_PERCENT) / 100n;
+  return buffered < MAX_TX_GAS ? buffered : MAX_TX_GAS;
 }

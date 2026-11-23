@@ -31,7 +31,9 @@ outputs are required.
 - L1 build or test: `./l1-contracts/bootstrap.sh build` or `./l1-contracts/bootstrap.sh test`.
 - Noir build: `./noir-projects/bootstrap.sh [<package>...]`. Noir test: `./noir-projects/bootstrap.sh test`.
 - TypeScript build or test: `(cd yarn-project && yarn workspace <package-name> run build)`; replace `build` with
-  `test`. `@aztec-relay/l1-contracts` needs the L1 build first, and `@aztec-relay/noir-contracts.js` the Noir build.
+  `test`. `@aztec-relay/noir-contracts.js` needs the Noir build first. `@aztec-relay/l1-contracts` needs the L1 build
+  and then `(cd yarn-project && yarn workspace @aztec-relay/l1-contracts run generate)`, because its `build` does not
+  regenerate the ABIs.
 - TypeScript e2e: `(cd yarn-project && yarn workspace @aztec-relay/end-to-end run test:e2e)`, after a full
   `./bootstrap.sh`. The suite starts its own anvil and Aztec node. Add `-t <name>` to run one test.
 - TypeScript lint: `./bootstrap.sh lint <package-dir>...`; omit package directories for full lint.

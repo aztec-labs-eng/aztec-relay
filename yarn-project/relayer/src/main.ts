@@ -5,8 +5,8 @@ import { type Address, type Hex, createPublicClient, defineChain, http } from 'v
 import { privateKeyToAccount } from 'viem/accounts';
 import { mainnet } from 'viem/chains';
 
-import { FlashbotsSubmitter, PublicSubmitter } from './l1_submitter.js';
 import { Relayer } from './relayer.js';
+import { FlashbotsSubmitter, PublicSubmitter } from './submitter.js';
 
 const DEFAULT_FLASHBOTS_BLOCK_RANGE = 5;
 

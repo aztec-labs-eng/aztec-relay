@@ -41,13 +41,13 @@ import {
   parseEventLogs,
 } from 'viem';
 
-import type { L1Submitter, L1Tx } from './l1_submitter.js';
+import type { L1Tx, Submitter } from './submitter.js';
 
 export interface RelayerConfig {
   node: AztecNode;
   // Every read goes here. The submitter chooses where a tx goes.
   l1: PublicClient<Transport, Chain>;
-  submitter: L1Submitter;
+  submitter: Submitter;
   ledger: AztecAddress;
   vault: Address;
   pollIntervalMs?: number;

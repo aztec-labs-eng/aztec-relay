@@ -33,7 +33,7 @@ import {
   toRelayRequest,
   toRequestRelayArgs,
 } from '@aztec-relay/relay-lib';
-import { type L1Submitter, PublicSubmitter, Relayer } from '@aztec-relay/relayer';
+import { PublicSubmitter, Relayer, type Submitter } from '@aztec-relay/relayer';
 
 import {
   type Address,
@@ -161,7 +161,7 @@ export class RelaySetup {
   }
 
   startRelayer(
-    submitter: L1Submitter = new PublicSubmitter(this.relayerL1, this.relayerAccount, L1_POLLING_INTERVAL_MS),
+    submitter: Submitter = new PublicSubmitter(this.relayerL1, this.relayerAccount, L1_POLLING_INTERVAL_MS),
   ): Relayer {
     const relayer = new Relayer({
       node: this.context.aztecNode,

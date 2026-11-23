@@ -40,8 +40,8 @@ const RECEIPT_READS = 60;
 // A node can drop a tx from its pool, so the public route sends a waiting tx again after this many polls.
 const REBROADCAST_POLLS = 60;
 
-export abstract class L1Submitter {
-  protected readonly log = createLogger('aztec-relay:l1-submitter');
+export abstract class Submitter {
+  protected readonly log = createLogger('aztec-relay:submitter');
   #nonce = 0;
   #inFlight = 0;
   #stopped = false;
@@ -63,7 +63,7 @@ export abstract class L1Submitter {
 
   async send(tx: L1Tx): Promise<SentL1Tx> {
     if (this.#stopped) {
-      throw new Error('The L1 submitter is stopped');
+      throw new Error('The submitter is stopped');
     }
     // With no tx in flight, every earlier tx is in a block or dead, so the chain has the next nonce. The `pending`
     // count would not do: the read RPC does not see a private tx.
@@ -133,7 +133,7 @@ export abstract class L1Submitter {
   }
 }
 
-export class PublicSubmitter extends L1Submitter {
+export class PublicSubmitter extends Submitter {
   protected broadcast(raw: Hex): Promise<unknown> {
     return this.l1.sendRawTransaction({ serializedTransaction: raw });
   }
@@ -156,7 +156,7 @@ export class PublicSubmitter extends L1Submitter {
 
 // Sends to Flashbots Protect, which does not include a tx that reverts, and which drops a tx after `blockRange`
 // blocks.
-export class FlashbotsSubmitter extends L1Submitter {
+export class FlashbotsSubmitter extends Submitter {
   readonly #endpoint: Client;
 
   constructor(

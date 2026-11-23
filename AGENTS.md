@@ -14,8 +14,8 @@ Treat `AGENTS.md` as the canonical guidance file. Update it instead of `CLAUDE.m
 ## Layout
 
 - `l1-contracts/`: Foundry. `RelayVault` and `RelayExecutor` in `src/core/`.
-- `noir-projects/`: Aztec contracts. `relay_ledger_contract` is the `RelayLedger`. `relay_lib` holds the types and
-  hashes that the ledger shares with L1.
+- `noir-projects/`: Aztec contracts. `relay_ledger_contract` is the `RelayLedger`. Its `relay` module holds the
+  types and hashes that the ledger shares with L1.
 - `yarn-project/`: TypeScript workspaces. `relay-lib` (encoding, hashing, pricing), `l1-contracts` (generated ABIs),
   `noir-contracts.js` (generated L2 bindings), `relayer`, `end-to-end`.
 

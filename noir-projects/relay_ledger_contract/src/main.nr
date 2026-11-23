@@ -1,7 +1,10 @@
+mod relay;
+
 use aztec::macros::aztec;
 
 #[aztec]
 pub contract RelayLedger {
+    use crate::relay::{credit_content, RelayParams, RelayRequest};
     use aztec::{
         context::PrivateContext,
         macros::{events::event, functions::{external, only_self, view}, storage::storage},
@@ -9,7 +12,6 @@ pub contract RelayLedger {
         protocol::{address::{AztecAddress, EthAddress}, traits::Serialize},
         state_vars::{Map, PublicMutable},
     };
-    use relay_lib::{credit_content, RelayParams, RelayRequest};
 
     #[event]
     struct RelayRequested {}

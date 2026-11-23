@@ -48,10 +48,12 @@ payment to the relayer.
 1. **Deposit.** Anyone calls `deposit` on the vault for an app. The vault takes the AZTEC and sends a credit message
    to the ledger through the Inbox. Anyone can then call `credit` on the ledger, which consumes the message and
    adds the amount to the app's balance.
-2. **Request.** The app calls `request_relay` on the ledger. The ledger debits the app by the most that the request
-   can cost, and sends the request id to the vault as the request message. It emits only a marker event. The fields
-   and the calldata travel in the L2 tx, as arguments that the ledger's public call never reads. They never reach
-   blobs, so they cost no DA gas. A relayer fetches them from a node before the tx is finalized.
+2. **Request.** The app calls `request_relay_<n>_fields` on the ledger. The ledger has one such function per calldata
+   size, from 16 to 2,048 fields of 31 bytes, and the app calls the smallest that holds its calldata. The ledger
+   debits the app by the most that the request can cost, and sends the request id to the vault as the request
+   message. It emits only a marker event. The fields and the calldata travel in the L2 tx, as arguments that the
+   ledger's public call never reads. They never reach blobs, so they cost no DA gas. A relayer fetches them from a
+   node before the tx is finalized.
 3. **Execute.** A relayer calls `executeBatch` on the executor with one or more requests. For each, the executor
    checks the deadline, calls the target with `gas`, and measures the gas that the call used. One failed call
    reverts the whole batch, so a failed call is never paid. The executor writes one storage slot for the batch,

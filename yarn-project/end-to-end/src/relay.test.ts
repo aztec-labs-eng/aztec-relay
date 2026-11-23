@@ -12,19 +12,20 @@ import { computeL2ToL1MessageHash } from '@aztec-labs/stdlib/hash';
 
 import { MockSweeperAbi, RelayExecutorAbi, RelayVaultAbi } from '@aztec-relay/l1-contracts';
 import {
+  RELAY_CALLDATA_SIZES,
   type RelayRequestParams,
   gasPayment,
   maxCost,
   maxGasPayment,
   receiptLeaf,
   receiptTree,
-  toRequestRelayArgs,
 } from '@aztec-relay/relay-lib';
 import { FlashbotsSubmitter, type Relayer } from '@aztec-relay/relayer';
 
 import { randomBytes } from 'node:crypto';
 import {
   type Hex,
+  concat,
   custom,
   encodeFunctionData,
   keccak256,
@@ -82,7 +83,7 @@ describe('relay', () => {
       address: t.sweeper,
       abi: MockSweeperAbi,
       functionName: 'swept',
-      args: [slice(params.calldata, 4)],
+      args: [slice(params.calldata, 4, 36)],
     });
 
   const refund = async (sent: SentRequest) =>
@@ -126,6 +127,44 @@ describe('relay', () => {
     expect(gasCost).toBeLessThan(maxGasPayment(sent.request));
     expect(await t.aztecBalance(t.relayerAddress)).toEqual(relayerBalance + gasCost + sent.request.tip);
     expect(await t.remainder()).toEqual(remainder + maxGasPayment(sent.request) - gasCost);
+  });
+
+  it('every size', async () => {
+    relayer = t.startRelayer();
+
+    // Each request fills one calldata size: a `sweep` and random bytes after it, which the sweeper ignores. The tip
+    // also pays for the calldata in the relayer's transaction: twice what a direct call with that calldata costs.
+    const aztecPerGas = ((await t.l1.estimateFeesPerGas()).maxFeePerGas * 10n ** 12n) / (await t.ethPerFeeAsset());
+    const requests: RelayRequestParams[] = [];
+    for (const size of RELAY_CALLDATA_SIZES) {
+      const params = await sweepParams({ deadline: (await t.l1Time()) + 3600n });
+      const calldata = concat([params.calldata, toHex(randomBytes(size * 31 - 36))]);
+      const calldataGas = await t.l1.estimateGas({ to: t.sweeper, data: calldata });
+      requests.push({ ...params, calldata, tip: TIP + 2n * calldataGas * aztecPerGas });
+    }
+    await t.deposit(requests.reduce((sum, params) => sum + params.gas * params.maxAztecPerGas + params.tip, 0n));
+
+    const sent: SentRequest[] = [];
+    for (const params of requests) {
+      sent.push(await t.requestRelay(params));
+    }
+    await retryUntil(async () => (await Promise.all(requests.map(isSwept))).every(Boolean), 'executed', 120, 0.5);
+
+    // A claim pays only for a receipt of the request's calldata hash, so the ledger and L1 hashed the same bytes.
+    await t.prove(sent.at(-1)!.receipt);
+    const claimed = () =>
+      t.l1.getContractEvents({
+        address: t.vault,
+        abi: RelayVaultAbi,
+        eventName: 'Claimed',
+        args: { requestId: sent.map(({ id }) => id), relayer: t.relayerAddress },
+        fromBlock: 0n,
+      });
+    await retryUntil(async () => (await claimed()).length === sent.length, 'claimed', 120, 0.5);
+    for (const { args } of await claimed()) {
+      const { request } = sent.find(({ id }) => id === args.requestId)!;
+      expect(args.payment!).toBeGreaterThan(request.tip);
+    }
   });
 
   it('dropped transaction', async () => {
@@ -253,10 +292,10 @@ describe('relay', () => {
     // The exit and the request for its relay go in one tx.
     relayer = t.startRelayer();
     const relayerBalance = await t.aztecBalance(t.relayerAddress);
-    const { receipt } = await new BatchCall(t.context.wallet, [
-      exit,
-      t.ledger.methods.request_relay_17_fields(...toRequestRelayArgs(params)),
-    ]).send({ from: t.app, authWitnesses: [authwit] });
+    const { receipt } = await new BatchCall(t.context.wallet, [exit, t.requestRelayCall(params)]).send({
+      from: t.app,
+      authWitnesses: [authwit],
+    });
 
     // The exit needs its message in the Outbox, so the relayer waits for the proof.
     await sleep(3000);
@@ -389,8 +428,8 @@ describe('relay', () => {
     await expect(t.requestRelay(params)).rejects.toThrow(/reverted/);
 
     // The tx is mined with its public part reverted, which drops the request message of its private part.
-    const { receipt } = await t.ledger.methods
-      .request_relay_17_fields(...toRequestRelayArgs({ ...params, salt: randomField() }))
+    const { receipt } = await t
+      .requestRelayCall({ ...params, salt: randomField() })
       .send({ from: t.app, wait: { dontThrowOnRevert: true } });
     expect(receipt.hasExecutionReverted()).toBe(true);
     const effect = await t.context.aztecNode.getTxEffect(receipt.txHash);

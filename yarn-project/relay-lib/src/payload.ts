@@ -6,7 +6,7 @@ import { type Tx, TxHash } from '@aztec-labs/stdlib/tx';
 
 import { type Address, type Hex, bytesToHex, hexToBytes } from 'viem';
 
-import { RELAY_CALLDATA_FIELDS, packCalldata, unpackCalldata } from './calldata.js';
+import { RELAY_CALLDATA_SIZES, type RelayCalldataSize, packCalldata, unpackCalldata } from './calldata.js';
 import { type RelayRequest, computeCalldataHash } from './request.js';
 
 const DEBIT_FIELDS = 2;
@@ -42,22 +42,31 @@ export function toRelayRequest(app: AztecAddress, params: RelayRequestParams): R
   };
 }
 
-export function toRequestRelayArgs(
-  params: RelayRequestParams,
-): [EthAddress, number, Fr[], Fr | undefined, Fr | undefined, bigint, bigint, bigint, bigint, Fr] {
+// The ledger function that takes the request, and its arguments: `ledger.methods[method](...args)`.
+export function toRequestRelayCall(params: RelayRequestParams) {
   const calldata = Buffer.from(hexToBytes(params.calldata));
-  return [
-    EthAddress.fromString(params.target),
-    calldata.length,
-    packCalldata(calldata),
-    params.preconditionMessage === undefined ? undefined : Fr.fromHexString(params.preconditionMessage),
-    params.preconditionMessageTx?.hash,
-    params.gas,
-    params.maxAztecPerGas,
-    params.tip,
-    params.deadline,
-    Fr.fromHexString(params.salt),
-  ];
+  const fields = packCalldata(calldata);
+  return {
+    method: `request_relay_${fields.length as RelayCalldataSize}_fields`,
+    args: [
+      // The keys are the fields of `RelayParams` in the ledger.
+      /* eslint-disable camelcase */
+      {
+        target: EthAddress.fromString(params.target),
+        calldata_len: calldata.length,
+        precondition_message:
+          params.preconditionMessage === undefined ? undefined : Fr.fromHexString(params.preconditionMessage),
+        precondition_message_tx: params.preconditionMessageTx?.hash,
+        gas: params.gas,
+        max_aztec_per_gas: params.maxAztecPerGas,
+        tip: params.tip,
+        deadline: params.deadline,
+        salt: Fr.fromHexString(params.salt),
+      },
+      /* eslint-enable camelcase */
+      fields,
+    ],
+  } as const;
 }
 
 function readOption<T>(reader: FieldReader, map: (value: Fr) => T): T | undefined {
@@ -68,13 +77,14 @@ function readOption<T>(reader: FieldReader, map: (value: Fr) => T): T | undefine
 
 // The caller must still check each request against the L2-to-L1 messages of the tx.
 export function decodeRelayRequests(tx: Tx, ledger: AztecAddress, debitSelector: FunctionSelector): DecodedRequest[] {
-  const length = 1 + DEBIT_FIELDS + RELAY_PAYLOAD_FIELDS + RELAY_CALLDATA_FIELDS;
   const requests: DecodedRequest[] = [];
   for (const { request, calldata: values } of tx.getPublicCallRequestsWithCalldata()) {
+    // The calldata size of a request is what the call carries after the selector, the debit and the payload.
+    const size = values.length - 1 - DEBIT_FIELDS - RELAY_PAYLOAD_FIELDS;
     if (
       !request.contractAddress.equals(ledger) ||
       !request.msgSender.equals(ledger) ||
-      values.length !== length ||
+      !(RELAY_CALLDATA_SIZES as readonly number[]).includes(size) ||
       !values[0].equals(debitSelector.toField())
     ) {
       continue;
@@ -92,7 +102,7 @@ export function decodeRelayRequests(tx: Tx, ledger: AztecAddress, debitSelector:
       const tip = reader.readField().toBigInt();
       const deadline = reader.readField().toBigInt();
       const salt = reader.readField().toString();
-      const calldata = bytesToHex(unpackCalldata(reader.readFieldArray(RELAY_CALLDATA_FIELDS), calldataLen));
+      const calldata = bytesToHex(unpackCalldata(reader.readFieldArray(size), calldataLen));
       requests.push({
         app,
         params: {

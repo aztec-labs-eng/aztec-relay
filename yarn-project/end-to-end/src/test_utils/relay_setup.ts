@@ -31,7 +31,7 @@ import {
   requestMessageLeaf,
   toOutboxWitness,
   toRelayRequest,
-  toRequestRelayArgs,
+  toRequestRelayCall,
 } from '@aztec-relay/relay-lib';
 import { PublicSubmitter, Relayer, type Submitter } from '@aztec-relay/relayer';
 
@@ -89,7 +89,9 @@ export class RelaySetup {
   ) {}
 
   static async create(): Promise<RelaySetup> {
-    const context = await setup(1, { ...AUTOMINE_E2E_OPTS, anvilPort: 0 });
+    // By default the sequencer bids 20% over the priority fees of the last L1 blocks. Most of those blocks hold only
+    // its own tx, so the fee would rise by 20% per block, and a tip that covers a relayer's cost would soon not.
+    const context = await setup(1, { ...AUTOMINE_E2E_OPTS, anvilPort: 0, priorityFeeBumpPercentage: 0 });
     const { l1Client: setupClient, l1ContractAddresses } = context.deployL1ContractsValues;
     const account = (index: number) => privateKeyToAccount(`0x${getPrivateKeyFromIndex(index)!.toString('hex')}`);
     const l1 = createExtendedL1Client(
@@ -245,10 +247,13 @@ export class RelaySetup {
       .send({ from: this.app });
   }
 
+  requestRelayCall(params: RelayRequestParams) {
+    const { method, args } = toRequestRelayCall(params);
+    return this.ledger.methods[method](...args);
+  }
+
   async requestRelay(params: RelayRequestParams): Promise<SentRequest> {
-    const { receipt } = await this.ledger.methods
-      .request_relay_17_fields(...toRequestRelayArgs(params))
-      .send({ from: this.app });
+    const { receipt } = await this.requestRelayCall(params).send({ from: this.app });
     const request = toRelayRequest(this.app, params);
     return { params, request, id: computeRequestId(request), receipt };
   }

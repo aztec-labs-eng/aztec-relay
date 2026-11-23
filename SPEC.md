@@ -53,7 +53,8 @@ payment to the relayer.
    debits the app by the most that the request can cost, and sends the request id to the vault as the request
    message. It emits only a marker event. The fields and the calldata travel in the L2 tx, as arguments that the
    ledger's public call never reads. They never reach blobs, so they cost no DA gas. A relayer fetches them from a
-   node before the tx is finalized.
+   node before the tx is finalized. The app computes `calldataHash` off-chain, and the ledger does not check it
+   against the calldata. The relayer recomputes it and skips a request whose calldata does not match.
 3. **Execute.** A relayer calls `executeBatch` on the executor with one or more requests. For each, the executor
    checks the deadline, calls the target with `gasLimit`, and measures the gas that the call used. One failed call
    reverts the whole batch, so a failed call is never paid. The executor writes one storage slot for the batch,

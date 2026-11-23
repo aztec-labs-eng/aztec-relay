@@ -10,7 +10,7 @@ import { RELAY_CALLDATA_SIZES, type RelayCalldataSize, packCalldata, unpackCalld
 import { type RelayRequest, computeCalldataHash } from './request.js';
 
 const DEBIT_FIELDS = 2;
-const RELAY_PAYLOAD_FIELDS = 11;
+const RELAY_PAYLOAD_FIELDS = 12;
 
 export interface RelayRequestParams {
   target: Address;
@@ -53,6 +53,7 @@ export function toRequestRelayCall(params: RelayRequestParams) {
       /* eslint-disable camelcase */
       {
         target: EthAddress.fromString(params.target),
+        calldata_hash: Fr.fromHexString(computeCalldataHash(params.calldata)),
         calldata_len: calldata.length,
         precondition_message:
           params.preconditionMessage === undefined ? undefined : Fr.fromHexString(params.preconditionMessage),
@@ -94,6 +95,7 @@ export function decodeRelayRequests(tx: Tx, ledger: AztecAddress, debitSelector:
       const app = AztecAddress.fromFieldUnsafe(reader.readField());
       reader.skip(1);
       const target = EthAddress.fromField(reader.readField()).toString();
+      const calldataHash = reader.readField().toString();
       const calldataLen = reader.readU32();
       const preconditionMessage = readOption(reader, message => message.toString());
       const preconditionMessageTx = readOption(reader, TxHash.fromField);
@@ -103,6 +105,10 @@ export function decodeRelayRequests(tx: Tx, ledger: AztecAddress, debitSelector:
       const deadline = reader.readField().toBigInt();
       const salt = reader.readField().toString();
       const calldata = bytesToHex(unpackCalldata(reader.readFieldArray(size), calldataLen));
+      // The ledger takes the calldata hash from the app and does not check it.
+      if (computeCalldataHash(calldata) !== calldataHash) {
+        continue;
+      }
       requests.push({
         app,
         params: {

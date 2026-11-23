@@ -18,7 +18,7 @@ export function packCalldata(calldata: Buffer): Fr[] {
   );
 }
 
-// Reads only the fields that hold `length` bytes. RelayLedger.sol does not constrain the fields after them.
+// Reads only the fields that hold `length` bytes.
 export function unpackCalldata(fields: Fr[], length: number): Buffer {
   if (length > fields.length * BYTES_PER_FIELD) {
     throw new Error(`Relay calldata length ${length} exceeds the ${fields.length} fields that carry it.`);

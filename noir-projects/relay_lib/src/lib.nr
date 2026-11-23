@@ -19,6 +19,7 @@ pub struct RelayParams {
     pub salt: Field,
 }
 
+#[derive(Serialize)]
 pub struct RelayRequest {
     pub app: AztecAddress,
     pub target: EthAddress,
@@ -32,16 +33,7 @@ pub struct RelayRequest {
 
 impl RelayRequest {
     pub fn id(self) -> Field {
-        sha256_to_field(to_words([
-            self.app.to_field(),
-            self.target.to_field(),
-            self.calldata_hash,
-            self.gas as Field,
-            self.max_aztec_per_gas as Field,
-            self.tip as Field,
-            self.deadline as Field,
-            self.salt,
-        ]))
+        sha256_to_field(to_words(self.serialize()))
     }
 
     pub fn max_cost(self) -> u128 {

@@ -17,7 +17,7 @@ export interface RelayRequestParams {
   calldata: Hex;
   preconditionMessage?: Hex;
   preconditionMessageTx?: TxHash;
-  gas: bigint;
+  gasLimit: bigint;
   maxAztecPerGas: bigint;
   tip: bigint;
   deadline: bigint;
@@ -34,7 +34,7 @@ export function toRelayRequest(app: AztecAddress, params: RelayRequestParams): R
     app: app.toString(),
     target: params.target,
     calldataHash: computeCalldataHash(params.calldata),
-    gas: params.gas,
+    gasLimit: params.gasLimit,
     maxAztecPerGas: params.maxAztecPerGas,
     tip: params.tip,
     deadline: params.deadline,
@@ -58,7 +58,7 @@ export function toRequestRelayCall(params: RelayRequestParams) {
         precondition_message:
           params.preconditionMessage === undefined ? undefined : Fr.fromHexString(params.preconditionMessage),
         precondition_message_tx: params.preconditionMessageTx?.hash,
-        gas: params.gas,
+        gas_limit: params.gasLimit,
         max_aztec_per_gas: params.maxAztecPerGas,
         tip: params.tip,
         deadline: params.deadline,
@@ -99,7 +99,7 @@ export function decodeRelayRequests(tx: Tx, ledger: AztecAddress, debitSelector:
       const calldataLen = reader.readU32();
       const preconditionMessage = readOption(reader, message => message.toString());
       const preconditionMessageTx = readOption(reader, TxHash.fromField);
-      const gas = reader.readField().toBigInt();
+      const gasLimit = reader.readField().toBigInt();
       const maxAztecPerGas = reader.readField().toBigInt();
       const tip = reader.readField().toBigInt();
       const deadline = reader.readField().toBigInt();
@@ -116,7 +116,7 @@ export function decodeRelayRequests(tx: Tx, ledger: AztecAddress, debitSelector:
           calldata,
           preconditionMessage,
           preconditionMessageTx,
-          gas,
+          gasLimit,
           maxAztecPerGas,
           tip,
           deadline,

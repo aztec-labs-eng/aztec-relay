@@ -53,7 +53,7 @@ contract RelayVault is IRelayVault {
       bytes32 id = RelayLib.requestId(request);
       _consume(id, _claims[i].outbox);
 
-      bytes32 leaf = RelayLib.receiptLeaf(id, request.target, request.calldataHash, request.gas, receipt.gasUsed);
+      bytes32 leaf = RelayLib.receiptLeaf(id, request.target, request.calldataHash, request.gasLimit, receipt.gasUsed);
       require(RelayLib.verify(leaf, receipt.leafIndex, receipt.path, receipt.receiptsRoot), ReceiptNotFound(i));
       uint256 batch = EXECUTOR.batches(RelayLib.batchKey(msg.sender, receipt.receiptsRoot));
       require(batch != 0, ReceiptNotFound(i));
@@ -71,7 +71,7 @@ contract RelayVault is IRelayVault {
       bytes32 id = RelayLib.requestId(request);
       _consume(id, _executions[i].outbox);
       calls[i] =
-        RelayCall(id, request.target, _executions[i].prefix, _executions[i].suffix, request.gas, request.deadline);
+        RelayCall(id, request.target, _executions[i].prefix, _executions[i].suffix, request.gasLimit, request.deadline);
     }
 
     (, uint256[] memory gasUsed, uint256 batch) = EXECUTOR.executeBatch(calls);

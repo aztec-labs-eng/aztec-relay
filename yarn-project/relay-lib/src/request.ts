@@ -6,7 +6,7 @@ export interface RelayRequest {
   app: Hex;
   target: Address;
   calldataHash: Hex;
-  gas: bigint;
+  gasLimit: bigint;
   maxAztecPerGas: bigint;
   tip: bigint;
   deadline: bigint;
@@ -40,7 +40,7 @@ export function computeRequestId(request: RelayRequest): Hex {
         request.app,
         request.target,
         request.calldataHash,
-        request.gas,
+        request.gasLimit,
         request.maxAztecPerGas,
         request.tip,
         request.deadline,
@@ -55,7 +55,7 @@ export function computeCreditContent(app: Hex, amount: bigint): Hex {
 }
 
 export function maxGasPayment(request: RelayRequest): bigint {
-  return request.gas * request.maxAztecPerGas;
+  return request.gasLimit * request.maxAztecPerGas;
 }
 
 export function maxCost(request: RelayRequest): bigint {
@@ -63,7 +63,7 @@ export function maxCost(request: RelayRequest): bigint {
 }
 
 export function gasPayment(request: RelayRequest, gasUsed: bigint, baseFee: bigint, ethPerFeeAsset: bigint): bigint {
-  const used = gasUsed < request.gas ? gasUsed : request.gas;
+  const used = gasUsed < request.gasLimit ? gasUsed : request.gasLimit;
   const cost = (used * baseFee * ETH_PER_FEE_ASSET_PRECISION + ethPerFeeAsset - 1n) / ethPerFeeAsset;
   const cap = used * request.maxAztecPerGas;
   return cost < cap ? cost : cap;

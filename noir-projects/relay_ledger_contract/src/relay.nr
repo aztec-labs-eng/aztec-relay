@@ -12,7 +12,7 @@ pub struct RelayParams {
     pub calldata_len: u32,
     pub precondition_message: Option<Field>,
     pub precondition_message_tx: Option<Field>,
-    pub gas: u64,
+    pub gas_limit: u64,
     pub max_aztec_per_gas: u128,
     pub tip: u128,
     pub deadline: u64,
@@ -24,7 +24,7 @@ pub struct RelayRequest {
     pub app: AztecAddress,
     pub target: EthAddress,
     pub calldata_hash: Field,
-    pub gas: u64,
+    pub gas_limit: u64,
     pub max_aztec_per_gas: u128,
     pub tip: u128,
     pub deadline: u64,
@@ -37,7 +37,7 @@ impl RelayRequest {
     }
 
     pub fn max_cost(self) -> u128 {
-        (self.gas as u128) * self.max_aztec_per_gas + self.tip
+        (self.gas_limit as u128) * self.max_aztec_per_gas + self.tip
     }
 }
 

@@ -40,8 +40,8 @@ import { CLAIM_WINDOW, L1_POLLING_INTERVAL_MS, RelaySetup, type SentRequest } fr
 const DEPOSIT = 400n * 10n ** 18n;
 // Covers what the gas payment does not: the relayer's overhead around the call, its claim, and its priority fee.
 const TIP = 100n * 10n ** 18n;
-const SWEEP_GAS = 100_000n;
-const EXIT_GAS = 300_000n;
+const SWEEP_GAS_LIMIT = 100_000n;
+const EXIT_GAS_LIMIT = 300_000n;
 const EXIT_AMOUNT = 1000n;
 
 describe('relay', () => {
@@ -70,7 +70,7 @@ describe('relay', () => {
   const sweepParams = async (overrides: Partial<RelayRequestParams> = {}): Promise<RelayRequestParams> => ({
     target: t.sweeper,
     calldata: encodeFunctionData({ abi: MockSweeperAbi, functionName: 'sweep', args: [toHex(randomBytes(32))] }),
-    gas: SWEEP_GAS,
+    gasLimit: SWEEP_GAS_LIMIT,
     maxAztecPerGas: 2n * (await t.aztecPerGas()),
     tip: TIP,
     deadline: (await t.l1Time()) + 600n,
@@ -142,7 +142,7 @@ describe('relay', () => {
       const calldataGas = await t.l1.estimateGas({ to: t.sweeper, data: calldata });
       requests.push({ ...params, calldata, tip: TIP + 2n * calldataGas * aztecPerGas });
     }
-    await t.deposit(requests.reduce((sum, params) => sum + params.gas * params.maxAztecPerGas + params.tip, 0n));
+    await t.deposit(requests.reduce((sum, params) => sum + params.gasLimit * params.maxAztecPerGas + params.tip, 0n));
 
     const sent: SentRequest[] = [];
     for (const params of requests) {
@@ -276,7 +276,7 @@ describe('relay', () => {
       target: portal,
       calldata: slice(withdraw, 0, 4 + 3 * 32),
       preconditionMessage: exitLeaf.toString(),
-      gas: EXIT_GAS,
+      gasLimit: EXIT_GAS_LIMIT,
       maxAztecPerGas: 2n * (await t.aztecPerGas()),
       tip: TIP,
       deadline: (await t.l1Time()) + 600n,
@@ -379,7 +379,7 @@ describe('relay', () => {
             target: request.target,
             prefix: params.calldata,
             suffix: '0x' as const,
-            gasLimit: request.gas,
+            gasLimit: request.gasLimit,
             deadline: request.deadline,
           })),
         ],
@@ -389,7 +389,9 @@ describe('relay', () => {
       log => log.args.gasUsed,
     );
     const { root, paths } = receiptTree(
-      sent.map(({ id, request }, i) => receiptLeaf(id, request.target, request.calldataHash, request.gas, gasUsed[i])),
+      sent.map(({ id, request }, i) =>
+        receiptLeaf(id, request.target, request.calldataHash, request.gasLimit, gasUsed[i]),
+      ),
     );
     await t.prove(sent[1].receipt);
     const claim = async (i: number) =>

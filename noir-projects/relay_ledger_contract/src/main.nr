@@ -105,7 +105,7 @@ pub contract RelayLedger {
             app: context.maybe_msg_sender().unwrap(),
             target: params.target,
             calldata_hash: params.calldata_hash,
-            gas: params.gas,
+            gas_limit: params.gas_limit,
             max_aztec_per_gas: params.max_aztec_per_gas,
             tip: params.tip,
             deadline: params.deadline,

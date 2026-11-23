@@ -286,7 +286,7 @@ export class Relayer {
       target: request.target,
       prefix: params.calldata,
       suffix,
-      gasLimit: request.gas,
+      gasLimit: request.gasLimit,
       deadline: request.deadline,
     };
     const call = {
@@ -312,7 +312,7 @@ export class Relayer {
         )?.args.receiptsRoot;
         const gasUsed = parseEventLogs({ abi: RelayExecutorAbi, eventName: 'CallExecuted', logs: own })
           .map(log => log.args.gasUsed)
-          .find(used => receiptLeaf(id, request.target, request.calldataHash, request.gas, used) === root);
+          .find(used => receiptLeaf(id, request.target, request.calldataHash, request.gasLimit, used) === root);
         this.pending.delete(id);
         if (root === undefined || gasUsed === undefined) {
           throw new Error(`The transaction that ran relay request ${id} has no receipt for it`);

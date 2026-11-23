@@ -15,7 +15,7 @@ struct RelayRequest {
   bytes32 app;
   address target;
   bytes32 calldataHash;
-  uint64 gas;
+  uint64 gasLimit;
   uint128 maxAztecPerGas;
   uint128 tip;
   uint64 deadline;
@@ -70,7 +70,7 @@ library RelayLib {
   }
 
   function maxGasPayment(RelayRequest calldata _request) internal pure returns (uint256) {
-    return uint256(_request.gas) * _request.maxAztecPerGas;
+    return uint256(_request.gasLimit) * _request.maxAztecPerGas;
   }
 
   function gasPayment(RelayRequest calldata _request, uint256 _gasUsed, uint256 _baseFee, uint256 _ethPerFeeAsset)
@@ -78,7 +78,7 @@ library RelayLib {
     pure
     returns (uint256)
   {
-    uint256 gasUsed = Math.min(_gasUsed, _request.gas);
+    uint256 gasUsed = Math.min(_gasUsed, _request.gasLimit);
     uint256 cost = FeeAssetValue.unwrap(
       PriceLib.toFeeAsset(EthValue.wrap(gasUsed * _baseFee), EthPerFeeAssetE12.wrap(_ethPerFeeAsset))
     );

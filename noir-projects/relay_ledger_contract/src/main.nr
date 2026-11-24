@@ -107,8 +107,10 @@ pub contract RelayLedger {
             calldata_hash: params.calldata_hash,
             gas_limit: params.gas_limit,
             max_aztec_per_gas: params.max_aztec_per_gas,
-            tip: params.tip,
+            relay_tip: params.relay_tip,
             deadline: params.deadline,
+            latency_tip: params.latency_tip,
+            latency_deadline: params.latency_deadline,
             salt: params.salt,
         };
         let request_id = request.id();

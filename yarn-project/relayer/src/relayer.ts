@@ -2,15 +2,17 @@ import type { AztecAddress } from '@aztec-labs/aztec.js/addresses';
 import { type EventCursor, getPublicEvents } from '@aztec-labs/aztec.js/events';
 import { Fr } from '@aztec-labs/aztec.js/fields';
 import type { AztecNode } from '@aztec-labs/aztec.js/node';
-import { BlockNumber } from '@aztec-labs/foundation/branded-types';
+import { BlockNumber, EpochNumber } from '@aztec-labs/foundation/branded-types';
 import { createLogger } from '@aztec-labs/foundation/log';
 import { RunningPromise } from '@aztec-labs/foundation/running-promise';
+import { sleep } from '@aztec-labs/foundation/sleep';
 import { FunctionSelector } from '@aztec-labs/stdlib/abi';
 import type { L2BlockId } from '@aztec-labs/stdlib/block';
-import { getL2ToL1MessageLeafId } from '@aztec-labs/stdlib/messaging';
+import { EpochProvingJobTerminalState, type ProverNodeApi } from '@aztec-labs/stdlib/interfaces/server';
+import { type L2ToL1MembershipWitness, getL2ToL1MessageLeafId } from '@aztec-labs/stdlib/messaging';
 import type { TxHash } from '@aztec-labs/stdlib/tx';
 
-import { RelayExecutorAbi, RelayVaultAbi } from '@aztec-relay/l1-contracts';
+import { ProofTimestamperAbi, RelayExecutorAbi, RelayVaultAbi } from '@aztec-relay/l1-contracts';
 import { RelayLedgerContract } from '@aztec-relay/noir-contracts.js/RelayLedger';
 import {
   type MessageDomain,
@@ -21,6 +23,7 @@ import {
   decodeRelayRequests,
   feeAssetToEth,
   gasPayment,
+  lastDeadline,
   outboxSuffix,
   receiptLeaf,
   requestMessageLeaf,
@@ -45,6 +48,12 @@ import {
 import { type ExecutedRecord, loadExecuted, saveExecuted } from './store.js';
 import type { L1Tx, Submitter } from './submitter.js';
 
+export interface ProverConfig {
+  node: Pick<ProverNodeApi, 'startProof' | 'getJobs'>;
+  provingCostPerCheckpoint: bigint;
+  provingSeconds: bigint;
+}
+
 export interface RelayerConfig {
   node: AztecNode;
   // Every read goes here. The submitter chooses where a tx goes.
@@ -54,6 +63,7 @@ export interface RelayerConfig {
   vault: Address;
   // The file that keeps the executed requests across restarts.
   statePath: string;
+  prover?: ProverConfig;
   pollIntervalMs?: number;
 }
 
@@ -85,7 +95,11 @@ interface Quote {
   ethPerFeeAsset: bigint;
 }
 
-const ROLLUP_ABI = parseAbi(['function getEthPerFeeAsset() view returns (uint256)']);
+const ROLLUP_ABI = parseAbi([
+  'function getEthPerFeeAsset() view returns (uint256)',
+  'function getFirstProvenBy(uint256 checkpoint) view returns (address)',
+  'function getProvenCheckpointNumber() view returns (uint256)',
+]);
 const OUTBOX_ABI = parseAbi([
   'function hasMessageBeenConsumedAtEpoch(uint256 epoch, uint256 leafId) view returns (bool)',
 ]);
@@ -93,21 +107,32 @@ const GAS_LIMIT_BUFFER_PERCENT = 120n;
 // The most gas that a tx of the relayer gets: the cap of EIP-7825. With EIP-8037, a tx with more pays for new state
 // out of gas that `gasleft()` does not count, and the executor measures less than the call cost.
 const MAX_TX_GAS = 2n ** 24n;
-// What a later `claim` of one request can cost: about 88k gas, plus three storage slots that may be new.
-const CLAIM_GAS_ALLOWANCE = 150_000n;
+// A later `claim` of one request can cost about 88k gas, plus up to four new storage slots, one for a latency tip.
+const CLAIM_GAS_ALLOWANCE = 175_000n;
 // As many claims as fit one tx under the gas cap.
 const MAX_CLAIMS_PER_TX = Number(MAX_TX_GAS / withBuffer(CLAIM_GAS_ALLOWANCE));
+const LATENCY_TIP_CLAIM_GAS_ALLOWANCE = 250_000n;
+const MAX_LATENCY_TIP_CLAIMS_PER_TX = Number(MAX_TX_GAS / withBuffer(LATENCY_TIP_CLAIM_GAS_ALLOWANCE));
+const PAYOUT = { relay: 1, latencyTip: 2 } as const;
+type Payout = (typeof PAYOUT)[keyof typeof PAYOUT];
+const PROOF_GAS = 1_500_000n;
+const PROOF_GAS_PER_CHECKPOINT = 37_000n;
+const PROVER_NODE_SYNC_MS = 1000;
 
 export class Relayer {
   private readonly log = createLogger('aztec-relay:relayer');
   private readonly pending = new Map<Hex, TrackedRequest>();
   private readonly executed = new Map<Hex, ExecutedRequest>();
+  private readonly latencyTips = new Map<Hex, TrackedRequest>();
+  private proofJob?: string;
+  private proofStartedAt?: bigint;
   private readonly loop: RunningPromise;
   private readonly inFlight: Promise<void>[] = [];
   private scanned?: L2BlockId;
   private l1Context?: {
     executor: Address;
     rollup: Address;
+    timestamper: Address;
     outbox: Address;
     claimWindow: bigint;
     domain: MessageDomain;
@@ -137,11 +162,13 @@ export class Relayer {
   async runOnce(): Promise<void> {
     await this.#sync();
     await this.#resolve().catch(err => this.log.warn(`Cannot read the outcome of an execution now: ${String(err)}`));
+    await this.#prove().catch(err => this.log.warn(`Cannot start a proof now: ${String(err)}`));
     try {
       // The txs of one poll go out back to back, at serial nonces. The claim goes first: when a tx dies under
       // Flashbots Protect, the later nonces of its poll cannot land either, and a claim is the least likely to die.
       // A claim that fails must not hold the executions back.
       await this.#claim().catch(err => this.log.warn(`Cannot claim now: ${String(err)}`));
+      await this.#claimLatencyTips().catch(err => this.log.warn(`Cannot claim latency tips now: ${String(err)}`));
       await this.#execute();
     } finally {
       // The poll ends when each of its txs is in a block or dead, so the next poll starts from the nonce of the chain.
@@ -152,17 +179,19 @@ export class Relayer {
   async #context() {
     if (!this.l1Context) {
       const { l1, vault, ledger } = this.config;
-      const [executor, outbox, rollupVersion, claimWindow] = await Promise.all([
+      const [executor, rollup, timestamper, outbox, rollupVersion, claimWindow] = await Promise.all([
         l1.readContract({ address: vault, abi: RelayVaultAbi, functionName: 'EXECUTOR' }),
+        l1.readContract({ address: vault, abi: RelayVaultAbi, functionName: 'ROLLUP' }),
+        l1.readContract({ address: vault, abi: RelayVaultAbi, functionName: 'TIMESTAMPER' }),
         l1.readContract({ address: vault, abi: RelayVaultAbi, functionName: 'OUTBOX' }),
         l1.readContract({ address: vault, abi: RelayVaultAbi, functionName: 'VERSION' }),
         l1.readContract({ address: vault, abi: RelayVaultAbi, functionName: 'CLAIM_WINDOW' }),
       ]);
-      const rollup = await l1.readContract({ address: executor, abi: RelayExecutorAbi, functionName: 'ROLLUP' });
       const debit = RelayLedgerContract.artifact.nonDispatchPublicFunctions.find(fn => fn.name === '_request_relay')!;
       this.l1Context = {
         executor,
         rollup,
+        timestamper,
         outbox,
         claimWindow,
         domain: { ledger, vault, rollupVersion, chainId: BigInt(l1.chain.id) },
@@ -184,10 +213,15 @@ export class Relayer {
       const block = await node.getBlockData(this.scanned.number);
       if (block?.blockHash.toString() !== this.scanned.hash) {
         this.log.warn(`Block ${this.scanned.number} was replaced, so the scan restarts from the proven tip`);
-        // The scan finds again the requests that are still in the chain.
+        // The scan finds again the requests and latency tips still in the chain.
         for (const { id, blockNumber } of [...this.pending.values()]) {
           if (blockNumber > proven.block.number) {
             this.pending.delete(id);
+          }
+        }
+        for (const { id, blockNumber } of [...this.latencyTips.values()]) {
+          if (blockNumber > proven.block.number) {
+            this.latencyTips.delete(id);
           }
         }
         this.scanned = proven.block;
@@ -217,7 +251,7 @@ export class Relayer {
   }
 
   async #track(txHash: TxHash): Promise<void> {
-    const { node, ledger } = this.config;
+    const { node, ledger, prover } = this.config;
     const { domain, debitSelector } = await this.#context();
     const [tx, effect] = await Promise.all([node.getTxByHash(txHash), node.getTxEffect(txHash)]);
     if (!tx || !effect) {
@@ -233,6 +267,11 @@ export class Relayer {
         this.log.warn(`Tx ${txHash.toString()} carries a relay payload without its request message`);
         continue;
       }
+      const tracked = { id, request, params, txHash, blockNumber: effect.l2BlockNumber, leaf };
+      if (prover && request.latencyTip > 0n) {
+        this.latencyTips.set(id, tracked);
+        this.log.info(`Discovered latency tip of ${request.latencyTip} AZTEC wei on relay request ${id}`);
+      }
       const executed = this.executed.get(id);
       if (executed) {
         // After its block is dropped, a request can come back in another tx. The claim needs the witness of that tx.
@@ -241,10 +280,75 @@ export class Relayer {
           this.#save();
         }
       } else {
-        this.pending.set(id, { id, request, params, txHash, blockNumber: effect.l2BlockNumber, leaf });
+        this.pending.set(id, tracked);
         this.log.info(`Discovered relay request ${id}`);
       }
     }
+  }
+
+  // Proves the next epoch when it holds an unproven latency tip and its latency tips pay for the proof.
+  async #prove(): Promise<void> {
+    const { node, l1, prover } = this.config;
+    if (!prover || this.latencyTips.size === 0) {
+      return;
+    }
+    if (this.proofJob !== undefined) {
+      const status = (await prover.node.getJobs()).find(({ uuid }) => uuid === this.proofJob)?.status;
+      if (status !== undefined && !EpochProvingJobTerminalState.includes(status)) {
+        return;
+      }
+      this.proofJob = undefined;
+    }
+    const { checkpointed, proven } = await node.getChainTips();
+    const unproven = [...this.latencyTips.values()]
+      .filter(({ blockNumber }) => blockNumber > proven.block.number)
+      .sort((a, b) => a.blockNumber - b.blockNumber);
+    if (unproven.length === 0 || unproven[0].blockNumber > checkpointed.block.number) {
+      return;
+    }
+    const { rollup } = await this.#context();
+    const [{ timestamp }, provenOnL1] = await Promise.all([
+      l1.getBlock(),
+      l1.readContract({ address: rollup, abi: ROLLUP_ABI, functionName: 'getProvenCheckpointNumber' }),
+    ]);
+    if (
+      provenOnL1 !== BigInt(proven.checkpoint.number) ||
+      (this.proofStartedAt !== undefined && timestamp < this.proofStartedAt + prover.provingSeconds)
+    ) {
+      return;
+    }
+    const { epochNumber } = await node.getTxReceipt(unproven[0].txHash);
+    if (epochNumber === undefined) {
+      return;
+    }
+    const checkpoints = await node.getCheckpointsData({ epoch: EpochNumber(epochNumber) });
+    const first = checkpoints.at(0);
+    const last = checkpoints.at(-1);
+    if (!first || !last || first.checkpointNumber > proven.checkpoint.number + 1) {
+      return;
+    }
+    const lastBlock = last.startBlock + last.blockCount - 1;
+    const quote = await this.#quote();
+    const covered = unproven.filter(
+      tracked =>
+        tracked.blockNumber <= lastBlock &&
+        tracked.request.latencyDeadline >= timestamp + prover.provingSeconds &&
+        this.#paysClaim(tracked, quote),
+    );
+    if (covered.length === 0) {
+      return;
+    }
+    const reward = covered.reduce((sum, { request }) => sum + request.latencyTip, 0n);
+    const count = BigInt(checkpoints.length);
+    const gas = PROOF_GAS + PROOF_GAS_PER_CHECKPOINT * count + LATENCY_TIP_CLAIM_GAS_ALLOWANCE * BigInt(covered.length);
+    const what = `The proof of epoch ${epochNumber} through checkpoint ${last.checkpointNumber}`;
+    if (!this.#covers(what, reward - prover.provingCostPerCheckpoint * count, gas, quote)) {
+      return;
+    }
+    await sleep(PROVER_NODE_SYNC_MS);
+    this.proofJob = await prover.node.startProof(epochNumber);
+    this.proofStartedAt = timestamp;
+    this.log.info(`${what} started for ${covered.length} latency tips of ${reward} AZTEC wei`);
   }
 
   async #execute(): Promise<void> {
@@ -302,7 +406,7 @@ export class Relayer {
       } as const;
       const { result: payment } = await l1.simulateContract({ ...call, ...sender });
       const gas = await l1.estimateContractGas({ ...call, ...sender });
-      if (this.#covers(id, payment, gas, quote)) {
+      if (this.#covers(`Relay request ${id}`, payment, gas, quote)) {
         await this.#send(
           { to: vault, data: encodeFunctionData(call), gas: withBuffer(gas), ...quote.fees },
           {
@@ -332,8 +436,8 @@ export class Relayer {
     } as const;
     const { result } = await l1.simulateContract({ ...call, ...sender });
     const gas = await l1.estimateContractGas({ ...call, ...sender });
-    const payment = gasPayment(request, result[1][0], quote.baseFee, quote.ethPerFeeAsset) + request.tip;
-    if (!this.#covers(id, payment, gas + CLAIM_GAS_ALLOWANCE, quote)) {
+    const payment = gasPayment(request, result[1][0], quote.baseFee, quote.ethPerFeeAsset) + request.relayTip;
+    if (!this.#covers(`Relay request ${id}`, payment, gas + CLAIM_GAS_ALLOWANCE, quote)) {
       return;
     }
     // The entry is on disk before the tx can land, so a stop or a crash keeps it. A tx that lands leaves the entry
@@ -390,7 +494,7 @@ export class Relayer {
       if (receipt) {
         entry.receipt = receipt;
         this.log.info(`Relay request ${entry.id} ran in L1 transaction ${entry.l1TxHash}`);
-      } else if (mined || entry.request.deadline + claimWindow < timestamp) {
+      } else if (mined || lastDeadline(entry.request) + claimWindow < timestamp) {
         this.executed.delete(entry.id);
         this.#save();
         this.log.warn(`Relay request ${entry.id} did not run in L1 transaction ${entry.l1TxHash}`);
@@ -424,7 +528,7 @@ export class Relayer {
       return;
     }
     const { node, l1, submitter, vault } = this.config;
-    const { outbox, claimWindow, domain } = await this.#context();
+    const { claimWindow, domain } = await this.#context();
     const { timestamp } = await l1.getBlock();
     // The estimate fails above the gas cap, so no claim tx goes out with less gas than it needs.
     const call = {
@@ -443,20 +547,14 @@ export class Relayer {
       const witness = await node.getL2ToL1MembershipWitness(l2TxHash, requestMessageLeaf(id, domain));
       if (!witness) {
         // Past the claim window, anyone can refund the request.
-        if (request.deadline + claimWindow < timestamp) {
+        if (lastDeadline(request) + claimWindow < timestamp) {
           this.executed.delete(id);
           this.#save();
           this.log.warn(`Relay request ${id} was not proven within its claim window`);
         }
         continue;
       }
-      const consumed = await l1.readContract({
-        address: outbox,
-        abi: OUTBOX_ABI,
-        functionName: 'hasMessageBeenConsumedAtEpoch',
-        args: [BigInt(witness.epochNumber), getL2ToL1MessageLeafId(witness)],
-      });
-      if (consumed) {
+      if (await this.#isSettled(id, witness, PAYOUT.relay)) {
         this.executed.delete(id);
         this.#save();
         this.log.warn(`Relay request ${id} was claimed or refunded before this claim`);
@@ -499,6 +597,123 @@ export class Relayer {
     );
   }
 
+  async #claimLatencyTips(): Promise<void> {
+    if (this.latencyTips.size === 0) {
+      return;
+    }
+    const { node, l1, submitter, vault } = this.config;
+    const { rollup, timestamper, claimWindow } = await this.#context();
+    const [{ timestamp }, quote] = await Promise.all([l1.getBlock(), this.#quote()]);
+    const call = {
+      address: vault,
+      abi: RelayVaultAbi,
+      functionName: 'claimLatencyTips',
+      account: submitter.address,
+      gas: MAX_TX_GAS,
+    } as const;
+    const ids: Hex[] = [];
+    const claims = [];
+    let total = 0n;
+    for (const tracked of [...this.latencyTips.values()]) {
+      const { id, request, txHash, blockNumber, leaf } = tracked;
+      const drop = (why: string) => {
+        this.latencyTips.delete(id);
+        this.log.info(`The latency tip of relay request ${id} ${why}`);
+      };
+      const expired = lastDeadline(request) + claimWindow < timestamp;
+      try {
+        const [witness, block] = await Promise.all([
+          node.getL2ToL1MembershipWitness(txHash, leaf),
+          node.getBlockData(BlockNumber(blockNumber)),
+        ]);
+        if (!witness || !block || !this.#paysClaim(tracked, quote)) {
+          if (expired) {
+            drop('was not claimed within its claim window');
+          }
+          continue;
+        }
+        const checkpoint = BigInt(block.checkpointNumber);
+        const [settled, firstProver, inTime] = await Promise.all([
+          this.#isSettled(id, witness, PAYOUT.latencyTip),
+          l1.readContract({ address: rollup, abi: ROLLUP_ABI, functionName: 'getFirstProvenBy', args: [checkpoint] }),
+          l1.readContract({
+            address: timestamper,
+            abi: ProofTimestamperAbi,
+            functionName: 'provenInTime',
+            args: [checkpoint, request.latencyDeadline],
+          }),
+        ]);
+        if (settled || !isAddressEqual(firstProver, submitter.address)) {
+          drop(settled ? 'was claimed or refunded before this claim' : `went to ${firstProver}`);
+          continue;
+        }
+        if (!inTime) {
+          if (request.latencyDeadline < timestamp) {
+            drop('has no recorded proof by its deadline');
+          }
+          continue;
+        }
+        const claim = { request, outbox: toOutboxWitness(witness) };
+        await l1.simulateContract({ ...call, args: [[claim]] });
+        ids.push(id);
+        claims.push(claim);
+        total += request.latencyTip;
+      } catch (err) {
+        this.log.warn(`The latency tip of relay request ${id} cannot be claimed now: ${String(err)}`);
+        if (expired) {
+          drop('was not claimed within its claim window');
+        }
+        continue;
+      }
+      if (claims.length === MAX_LATENCY_TIP_CLAIMS_PER_TX) {
+        break;
+      }
+    }
+    if (claims.length === 0) {
+      return;
+    }
+    const gas = await l1.estimateContractGas({ ...call, args: [claims] });
+    const data = encodeFunctionData({ ...call, args: [claims] });
+    await this.#send(
+      { to: vault, data, gas: withBuffer(gas), ...quote.fees },
+      {
+        onSuccess: () => {
+          for (const id of ids) {
+            this.latencyTips.delete(id);
+          }
+          this.log.info(`Claimed ${claims.length} latency tips for ${total} AZTEC wei`);
+        },
+      },
+    );
+  }
+
+  // Whether `payout` is settled. The first payout consumes the message, and `halfPaid` records it until the second.
+  async #isSettled(id: Hex, witness: L2ToL1MembershipWitness, payout: Payout): Promise<boolean> {
+    const { l1, vault } = this.config;
+    const { outbox } = await this.#context();
+    const consumed = await l1.readContract({
+      address: outbox,
+      abi: OUTBOX_ABI,
+      functionName: 'hasMessageBeenConsumedAtEpoch',
+      args: [BigInt(witness.epochNumber), getL2ToL1MessageLeafId(witness)],
+    });
+    if (!consumed) {
+      return false;
+    }
+    const [paid] = await l1.readContract({ address: vault, abi: RelayVaultAbi, functionName: 'halfPaid', args: [id] });
+    const other = payout === PAYOUT.relay ? PAYOUT.latencyTip : PAYOUT.relay;
+    return paid !== other;
+  }
+
+  #paysClaim({ id, request }: TrackedRequest, quote: Quote): boolean {
+    return this.#covers(
+      `The latency tip of relay request ${id}`,
+      request.latencyTip,
+      LATENCY_TIP_CLAIM_GAS_ALLOWANCE,
+      quote,
+    );
+  }
+
   async #quote(): Promise<Quote> {
     const { l1 } = this.config;
     const { rollup } = await this.#context();
@@ -514,11 +729,11 @@ export class Relayer {
     saveExecuted(this.config.statePath, [...this.executed.values()]);
   }
 
-  #covers(id: Hex, payment: bigint, gas: bigint, quote: Quote): boolean {
+  #covers(what: string, payment: bigint, gas: bigint, quote: Quote): boolean {
     const cost = gas * (quote.baseFee + quote.fees.maxPriorityFeePerGas);
     const paymentInEth = feeAssetToEth(payment, quote.ethPerFeeAsset);
     if (paymentInEth < cost) {
-      this.log.debug(`Relay request ${id} pays ${paymentInEth} wei, below its cost of ${cost} wei`);
+      this.log.debug(`${what} pays ${paymentInEth} wei, below its cost of ${cost} wei`);
     }
     return paymentInEth >= cost;
   }

@@ -10,7 +10,7 @@ import { RELAY_CALLDATA_SIZES, type RelayCalldataSize, packCalldata, unpackCalld
 import { type RelayRequest, computeCalldataHash } from './request.js';
 
 const DEBIT_FIELDS = 2;
-const RELAY_PAYLOAD_FIELDS = 12;
+const RELAY_PAYLOAD_FIELDS = 14;
 
 export interface RelayRequestParams {
   target: Address;
@@ -19,8 +19,10 @@ export interface RelayRequestParams {
   preconditionMessageTx?: TxHash;
   gasLimit: bigint;
   maxAztecPerGas: bigint;
-  tip: bigint;
+  relayTip: bigint;
   deadline: bigint;
+  latencyTip: bigint;
+  latencyDeadline: bigint;
   salt: Hex;
 }
 
@@ -36,8 +38,10 @@ export function toRelayRequest(app: AztecAddress, params: RelayRequestParams): R
     calldataHash: computeCalldataHash(params.calldata),
     gasLimit: params.gasLimit,
     maxAztecPerGas: params.maxAztecPerGas,
-    tip: params.tip,
+    relayTip: params.relayTip,
     deadline: params.deadline,
+    latencyTip: params.latencyTip,
+    latencyDeadline: params.latencyDeadline,
     salt: params.salt,
   };
 }
@@ -60,8 +64,10 @@ export function toRequestRelayCall(params: RelayRequestParams) {
         precondition_message_tx: params.preconditionMessageTx?.hash,
         gas_limit: params.gasLimit,
         max_aztec_per_gas: params.maxAztecPerGas,
-        tip: params.tip,
+        relay_tip: params.relayTip,
         deadline: params.deadline,
+        latency_tip: params.latencyTip,
+        latency_deadline: params.latencyDeadline,
         salt: Fr.fromHexString(params.salt),
       },
       /* eslint-enable camelcase */
@@ -101,8 +107,10 @@ export function decodeRelayRequests(tx: Tx, ledger: AztecAddress, debitSelector:
       const preconditionMessageTx = readOption(reader, TxHash.fromField);
       const gasLimit = reader.readField().toBigInt();
       const maxAztecPerGas = reader.readField().toBigInt();
-      const tip = reader.readField().toBigInt();
+      const relayTip = reader.readField().toBigInt();
       const deadline = reader.readField().toBigInt();
+      const latencyTip = reader.readField().toBigInt();
+      const latencyDeadline = reader.readField().toBigInt();
       const salt = reader.readField().toString();
       const calldata = bytesToHex(unpackCalldata(reader.readFieldArray(size), calldataLen));
       // The ledger takes the calldata hash from the app and does not check it.
@@ -118,8 +126,10 @@ export function decodeRelayRequests(tx: Tx, ledger: AztecAddress, debitSelector:
           preconditionMessageTx,
           gasLimit,
           maxAztecPerGas,
-          tip,
+          relayTip,
           deadline,
+          latencyTip,
+          latencyDeadline,
           salt,
         },
       });

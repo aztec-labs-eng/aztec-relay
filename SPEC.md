@@ -7,8 +7,9 @@ identifies them. The app funds relays on L1, and the relayer is paid on L1, in A
 
 | Contract | Layer | Role |
 | --- | --- | --- |
-| `RelayVault` | L1 | Holds the AZTEC that each app deposits. Pays claims and refunds. |
+| `RelayVault` | L1 | Holds the AZTEC that each app deposits. Pays claims, latency tips and refunds. |
 | `RelayLedger` | L2 | Keeps each app's balance. Sends each request to the vault as an L2-to-L1 message. |
+| `ProofTimestamper` | L1 | Holds no funds. Passes each epoch proof on to the Rollup, and records when the proof landed. |
 | `RelayExecutor` | L1 | Holds no funds. Runs each call, measures the gas that it used, and commits each batch's receipts to one slot, with the base fee and the AZTEC price at that time. |
 
 ## Request
@@ -22,19 +23,21 @@ A request names one L1 call and caps what the app pays for it.
 | `calldataHash` | The `sha256ToField` hash of the calldata that the app fixes. A relayer can append to that calldata. |
 | `gasLimit` | The gas limit of the call. |
 | `maxAztecPerGas` | The most AZTEC that the app pays per unit of gas. |
-| `tip` | The AZTEC that the relayer gets on top of the gas payment. |
+| `relayTip` | The AZTEC that the relayer gets on top of the gas payment. |
 | `deadline` | The L1 timestamp after which the call cannot run. |
+| `latencyTip` | The AZTEC that the first prover of the request's checkpoint gets. Zero offers none. See [Latency tips](#latency-tips). |
+| `latencyDeadline` | The L1 timestamp by which that proof must land. |
 | `salt` | Tells apart two requests that are otherwise equal. |
 
 The request id is `sha256ToField(abi.encode(request))`, with the fields in this order. The ledger nullifies the id,
-so it rejects a request that repeats. A request costs at most `gasLimit * maxAztecPerGas + tip`.
+so it rejects a request that repeats. A request costs at most `gasLimit * maxAztecPerGas + relayTip + latencyTip`.
 
 ## Terminology
 
 | Term | Meaning |
 | --- | --- |
 | Credit message | The L1-to-L2 message with which the vault sends an app's deposit or remainder to the ledger. The ledger consumes it to add the amount to the app's balance. |
-| Request message | The L2-to-L1 message with which the ledger sends a request id to the vault. The vault consumes it to pay the relayer or refund the request. |
+| Request message | The L2-to-L1 message with which the ledger sends a request id to the vault. The vault consumes it to pay the relayer, pay the prover a latency tip, or refund the request. |
 | Precondition message | An L2-to-L1 message that the call itself consumes, as an exit does. The call cannot succeed until a proof puts it in the Outbox. |
 | Receipt | What the executor records on L1 when a call runs. The vault pays against it. It is not a message. |
 
@@ -42,8 +45,8 @@ so it rejects a request that repeats. A request costs at most `gasLimit * maxAzt
 
 ![The relay flow across L1 and L2](./docs/relay-flow.svg)
 
-The numbers are the steps below. The three contracts of this repo are outlined in blue. The dashed edge is the
-payment to the relayer.
+The numbers are the steps below. The vault, the ledger and the executor are outlined in blue. The `ProofTimestamper`
+is not in the figure. The dashed edge is the payment to the relayer.
 
 1. **Deposit.** Anyone calls `deposit` on the vault for an app. The vault takes the AZTEC and sends a credit message
    to the ledger through the Inbox. Anyone can then call `credit` on the ledger, which consumes the message and
@@ -63,19 +66,15 @@ payment to the relayer.
    batch of requests. For each, the vault consumes the message, checks the receipt against a batch that the caller
    executed, and checks that the batch ran by the deadline. It pays the relayer in one transfer. It adds each app's
    change to the app's remainder, a balance that the vault keeps for the app.
-5. **Refund.** If nobody claims a request, anyone can call `refund` on the vault after the deadline plus a claim
-   window. The vault consumes the message and adds the request's maximum cost to the app's remainder. The window
-   must be long enough for a proof to cover the request, so that a relayer that executes just before the deadline
-   can still claim.
+5. **Refund.** If nobody claims a request, anyone can call `refund` on the vault after its last deadline, the later
+   of `deadline` and `latencyDeadline`, plus a claim window. The vault consumes the message and adds the unpaid part
+   of the request's maximum cost to the app's remainder. The window must be long enough for a proof to cover the
+   request, so that a relayer that executes just before the deadline can still claim.
 6. **Remainder.** Anyone can call `pushRemainder`, which sends an app's remainder to the ledger as another credit
    message. The app cannot withdraw on L1, because L1 cannot tell who controls an L2 app. To take funds out, the app
    calls `withdraw` on the ledger, which sends an L2-to-L1 message that the vault pays out.
 
-The vault keeps no state per request, only each app's remainder. A claim and a refund both consume the request
-message, and the Outbox lets a message be consumed once. So a request is paid or refunded, never both.
-
-The executor calls any target for anyone, any number of times. It must never hold funds or approvals, and a target
-must not trust it as `msg.sender`.
+The vault keeps no state per request, only each app's remainder.
 
 ## Preconditions
 
@@ -83,6 +82,16 @@ An app can name a precondition message next to a request. It is usually of the s
 L2-to-L1 messages: that one, which the call needs in the Outbox to succeed, and the request message, which the
 vault needs to pay the relayer. The relayer waits for the proof and appends the precondition message's witness to
 the calldata. Any other call runs once the request is in a proposed block. No contract checks this.
+
+## Latency tips
+
+A call with a precondition message waits for the proof of its epoch. An app that wants the proof sooner sets
+`latencyTip` and `latencyDeadline`. The first prover of the request's checkpoint gets `latencyTip` if its proof
+landed by `latencyDeadline`. The Rollup does not record when a proof lands, so the prover node sends its proof
+through the `ProofTimestamper`, which does. It also records the first checkpoint of each epoch that it proves, so the
+vault finds the request's checkpoint without the Rollup, which forgets old checkpoints.
+
+A relayer with a prover node starts a partial epoch proof when the latency tips it covers pay for it.
 
 ## Receipts
 
@@ -100,7 +109,7 @@ When the request message is already in the Outbox, `executeAndClaim` runs and pa
 ```
 gasUsed    = min(measuredGas, request.gasLimit)
 gasPayment = min(ceil(gasUsed * baseFee * 1e12 / ethPerFeeAsset), gasUsed * request.maxAztecPerGas)
-payment    = gasPayment + request.tip
+payment    = gasPayment + request.relayTip
 change     = request.gasLimit * request.maxAztecPerGas - gasPayment
 ```
 
@@ -110,7 +119,7 @@ The relayer gets `payment`, and the app's remainder gets `change`.
 AZTEC in ETH, times 1e12. The executor reads both when the call runs, so execution fixes the payment in AZTEC.
 
 `measuredGas` is the gas that the executor measures around its call to the target. It includes the `CALL` opcode's
-own cost, so it can exceed `request.gasLimit`. It covers nothing else, so the tip has to cover the rest: the
+own cost, so it can exceed `request.gasLimit`. It covers nothing else, so the relay tip has to cover the rest: the
 executor's overhead, the claim and the priority fee.
 
 ## Relayer
@@ -126,3 +135,18 @@ A relayer sends no transaction above 2^24 gas, so that `gasleft()` sees all the 
 request whose `gasLimit` does not fit in such a transaction is never relayed.
 
 There will be multiple relayers in competition with each other. Hence we do not need to worry about relaying liveness, and a relayer can treat each relay request as an ephemeral piece of data.
+
+## Possible future redesign
+
+The `ProofTimestamper` exists because the prover node sends the proof in its own transaction, so a later claim's time
+does not show when the proof landed.
+
+Ideally we would do all of these in 1 tx as it could allow us to significantly simplify the codebase:
+
+1. Submits the proof to the Rollup,
+2. relayes the relay requests whose precondition messages the proof puts in the Outbox,
+3. claims each request's payment and latency tip from its one request message.
+
+If this was done then we can drop `ProofTimestamper.sol` as we could just use `block.timestamp` to evaluate the latency deadline as well.
+
+Note that this needs some designing as we need to handle front running (someone else getting proof from mempool and submitting it) and relay request reverts.

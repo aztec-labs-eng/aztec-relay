@@ -4,17 +4,30 @@ import { waitForProven } from '@aztec-labs/aztec.js/contracts';
 import { Fr } from '@aztec-labs/aztec.js/fields';
 import { isL1ToL2MessageReady } from '@aztec-labs/aztec.js/messaging';
 import type { TxReceipt } from '@aztec-labs/aztec.js/tx';
-import { AUTOMINE_E2E_OPTS, L1_DIRECT_WRITE_ACCOUNT_INDEX } from '@aztec-labs/end-to-end/fixtures/fixtures.js';
-import { type EndToEndContext, getPrivateKeyFromIndex, setup } from '@aztec-labs/end-to-end/fixtures/utils.js';
+import {
+  AUTOMINE_E2E_OPTS,
+  L1_DIRECT_WRITE_ACCOUNT_INDEX,
+  PIPELINING_SETUP_OPTS,
+} from '@aztec-labs/end-to-end/fixtures/fixtures.js';
+import {
+  type EndToEndContext,
+  createAndSyncProverNode,
+  getPrivateKeyFromIndex,
+  setup,
+} from '@aztec-labs/end-to-end/fixtures/utils.js';
 import { createExtendedL1Client } from '@aztec-labs/ethereum/client';
+import { RollupContract } from '@aztec-labs/ethereum/contracts';
 import { deployL1Contract } from '@aztec-labs/ethereum/deploy-l1-contract';
 import type { ExtendedViemWalletClient } from '@aztec-labs/ethereum/types';
+import { EpochNumber } from '@aztec-labs/foundation/branded-types';
 import { retryUntil } from '@aztec-labs/foundation/retry';
 import { ExecutionPayload, type TxHash } from '@aztec-labs/stdlib/tx';
 
 import {
   MockSweeperAbi,
   MockSweeperBytecode,
+  ProofTimestamperAbi,
+  ProofTimestamperBytecode,
   RelayExecutorAbi,
   RelayExecutorBytecode,
   RelayVaultAbi,
@@ -33,7 +46,7 @@ import {
   toRelayRequest,
   toRequestRelayCall,
 } from '@aztec-relay/relay-lib';
-import { PublicSubmitter, Relayer, type Submitter } from '@aztec-relay/relayer';
+import { type ProverConfig, PublicSubmitter, Relayer, type Submitter } from '@aztec-relay/relayer';
 
 import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -56,13 +69,15 @@ import {
 } from 'viem';
 import { type PrivateKeyAccount, privateKeyToAccount } from 'viem/accounts';
 
-// Anvil accounts 0 and 2 belong to the sequencer and the prover.
+const PROVER_ACCOUNT_INDEX = 2;
 const RELAYER_ACCOUNT_INDEX = 3;
 export const L1_POLLING_INTERVAL_MS = 250;
 
 export const CLAIM_WINDOW = 3600n;
+export const RELAY_TIP = 100n * 10n ** 18n;
+const LATENCY_TIP_GAS = 3_000_000n;
 
-const FUNDING = 10_000n * 10n ** 18n;
+const FUNDING = 12_000n * 10n ** 18n;
 
 async function mined(l1: ExtendedViemWalletClient, hash: Hex): Promise<TransactionReceipt> {
   const receipt = await l1.waitForTransactionReceipt({ hash });
@@ -78,6 +93,8 @@ export interface SentRequest {
 }
 
 export class RelaySetup {
+  private proverNode?: Awaited<ReturnType<typeof createAndSyncProverNode>>['proverNode'];
+
   private constructor(
     readonly context: EndToEndContext,
     readonly l1: ExtendedViemWalletClient,
@@ -87,23 +104,30 @@ export class RelaySetup {
     readonly ledger: RelayLedgerContract,
     readonly vault: Address,
     readonly executor: Address,
+    readonly timestamper: Address,
     readonly sweeper: Address,
     readonly aztec: Address,
     readonly domain: MessageDomain,
     private readonly stateDir: string,
+    private readonly l1PollingIntervalMs: number | undefined,
   ) {}
 
-  static async create(): Promise<RelaySetup> {
-    // By default the sequencer bids 20% over the priority fees of the last L1 blocks. Most of those blocks hold only
-    // its own tx, so the fee would rise by 20% per block, and a tip that covers a relayer's cost would soon not.
-    const context = await setup(1, { ...AUTOMINE_E2E_OPTS, anvilPort: 0, priorityFeeBumpPercentage: 0 });
+  static async create({ prover = false }: { prover?: boolean } = {}): Promise<RelaySetup> {
+    const context = await setup(1, {
+      ...(prover
+        ? { ...PIPELINING_SETUP_OPTS, aztecSlotDuration: 16, blockDurationMs: 2500, aztecProofSubmissionEpochs: 16 }
+        : AUTOMINE_E2E_OPTS),
+      anvilPort: 0,
+      priorityFeeBumpPercentage: 0,
+    });
     const { l1Client: setupClient, l1ContractAddresses } = context.deployL1ContractsValues;
     const account = (index: number) => privateKeyToAccount(`0x${getPrivateKeyFromIndex(index)!.toString('hex')}`);
+    const l1PollingIntervalMs = prover ? undefined : L1_POLLING_INTERVAL_MS;
     const l1 = createExtendedL1Client(
       context.config.l1RpcUrls,
       account(L1_DIRECT_WRITE_ACCOUNT_INDEX),
       setupClient.chain,
-      L1_POLLING_INTERVAL_MS,
+      l1PollingIntervalMs,
     );
     const relayerL1 = createPublicClient({ chain: setupClient.chain, transport: http(context.config.l1RpcUrls[0]) });
     const relayerAccount = account(RELAYER_ACCOUNT_INDEX);
@@ -111,13 +135,11 @@ export class RelaySetup {
 
     const deploy = async (abi: readonly unknown[], bytecode: Hex, args: readonly unknown[] = []) =>
       (await deployL1Contract(l1, abi, bytecode, args)).address.toString();
-    const executor = await deploy(RelayExecutorAbi, RelayExecutorBytecode, [
-      l1ContractAddresses.rollupAddress.toString(),
-    ]);
+    const rollup = l1ContractAddresses.rollupAddress.toString();
+    const executor = await deploy(RelayExecutorAbi, RelayExecutorBytecode, [rollup]);
+    const timestamper = await deploy(ProofTimestamperAbi, ProofTimestamperBytecode, [rollup]);
     const sweeper = await deploy(MockSweeperAbi, MockSweeperBytecode);
 
-    // The ledger's address commits to the vault's, and the vault's constructor takes the ledger's. So both addresses
-    // are computed first: the vault's from the deployer's nonce, the ledger's from its deployment.
     const vault = getContractAddress({
       from: l1.account.address,
       nonce: BigInt(await l1.getTransactionCount({ address: l1.account.address })),
@@ -129,6 +151,7 @@ export class RelaySetup {
     const ledgerAddress = await ledgerDeployment.getAddress();
     const deployed = await deploy(RelayVaultAbi, RelayVaultBytecode, [
       executor,
+      timestamper,
       ledgerAddress.toString(),
       CLAIM_WINDOW,
     ]);
@@ -166,14 +189,17 @@ export class RelaySetup {
       ledger,
       vault,
       executor,
+      timestamper,
       sweeper,
       aztec,
       domain,
       stateDir,
+      l1PollingIntervalMs,
     );
   }
 
   async teardown(): Promise<void> {
+    await this.proverNode?.stop();
     await this.context.teardown();
     rmSync(this.stateDir, { recursive: true, force: true });
   }
@@ -187,9 +213,10 @@ export class RelaySetup {
   }
 
   startRelayer({
-    submitter = new PublicSubmitter(this.relayerL1, this.relayerAccount, L1_POLLING_INTERVAL_MS),
+    submitter = new PublicSubmitter(this.relayerL1, this.relayerAccount, this.l1PollingIntervalMs),
     statePath = this.newStatePath(),
-  }: { submitter?: Submitter; statePath?: string } = {}): Relayer {
+    prover,
+  }: { submitter?: Submitter; statePath?: string; prover?: ProverConfig } = {}): Relayer {
     const relayer = new Relayer({
       node: this.context.aztecNode,
       l1: this.relayerL1,
@@ -197,6 +224,7 @@ export class RelaySetup {
       ledger: this.ledger.address,
       vault: this.vault,
       statePath,
+      prover,
       pollIntervalMs: 500,
     });
     relayer.start();
@@ -284,9 +312,76 @@ export class RelaySetup {
     return { params, request, id: computeRequestId(request), receipt };
   }
 
+  async proofLatencyTip(): Promise<bigint> {
+    const { maxFeePerGas } = await this.l1.estimateFeesPerGas();
+    return (LATENCY_TIP_GAS * maxFeePerGas * 10n ** 12n) / (await this.ethPerFeeAsset());
+  }
+
+  async startProverNode(): Promise<ProverConfig['node']> {
+    const { cheatCodes, config, dateProvider, telemetryClient, genesis, aztecNodeService, directoryToCleanup } =
+      this.context;
+    await cheatCodes.rollup.advanceToNextEpoch();
+    await cheatCodes.rollup.markAsProven();
+    await retryUntil(
+      () =>
+        this.advanceL2Block().then(
+          () => true,
+          () => undefined,
+        ),
+      'tx after the epoch warp',
+      180,
+      5,
+    );
+    const overrides = {
+      dataDirectory: join(directoryToCleanup, 'prover-node'),
+      proverId: EthAddress.fromString(this.relayerAddress),
+      proofSubmissionTargetAddress: EthAddress.fromString(this.timestamper),
+      proverNodeDisableFullEpochProving: true,
+    };
+    ({ proverNode: this.proverNode } = await createAndSyncProverNode(
+      `0x${getPrivateKeyFromIndex(PROVER_ACCOUNT_INDEX)!.toString('hex')}`,
+      config,
+      overrides,
+      { dateProvider, p2pClientDeps: { rpcTxProviders: [aztecNodeService] }, telemetry: telemetryClient },
+      { genesis },
+    ));
+    return this.proverNode.getProverNode()!;
+  }
+
   async prove(receipt: TxReceipt): Promise<void> {
     await this.context.aztecNodeService.getAutomineSequencer()!.prove();
     await waitForProven(this.context.aztecNode, receipt, { provenTimeout: 60 });
+  }
+
+  async proveAs(prover: Address): Promise<void> {
+    const { aztecNode, aztecNodeService, ethCheatCodes, deployL1ContractsValues } = this.context;
+    const checkpoint = (await aztecNode.getChainTips()).checkpointed.checkpoint.number;
+    await ethCheatCodes.store(
+      deployL1ContractsValues.l1ContractAddresses.rollupAddress,
+      ethCheatCodes.keccak256(BigInt(RollupContract.stfStorageSlot) + 3n, BigInt(checkpoint)),
+      BigInt(prover) | (1n << 160n),
+    );
+    await aztecNodeService.getAutomineSequencer()!.prove(checkpoint);
+  }
+
+  async timestampProvenTip(): Promise<void> {
+    const rollup = this.context.deployL1ContractsValues.l1ContractAddresses.rollupAddress.toString();
+    const checkpoint = await this.l1.readContract({
+      address: rollup,
+      abi: RollupAbi,
+      functionName: 'getProvenCheckpointNumber',
+    });
+    const epoch = await this.l1.readContract({
+      address: rollup,
+      abi: RollupAbi,
+      functionName: 'getEpochForCheckpoint',
+      args: [checkpoint],
+    });
+    const [first] = await this.context.aztecNode.getCheckpointsData({ epoch: EpochNumber(Number(epoch)) });
+    const { ethCheatCodes } = this.context;
+    const timestamper = EthAddress.fromString(this.timestamper);
+    await ethCheatCodes.store(timestamper, ethCheatCodes.keccak256(0n, checkpoint), await this.l1Time());
+    await ethCheatCodes.store(timestamper, ethCheatCodes.keccak256(1n, epoch), BigInt(first.checkpointNumber));
   }
 
   async outboxWitness(txHash: TxHash, requestId: Hex): Promise<OutboxWitness> {

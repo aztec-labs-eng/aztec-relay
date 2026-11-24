@@ -11,16 +11,11 @@ The code is authoritative. When a design document conflicts with the code, follo
 
 Treat `AGENTS.md` as the canonical guidance file. Update it instead of `CLAUDE.md`.
 
-## Layout
+## Request encoding
 
-- `l1-contracts/`: Foundry. `RelayVault` and `RelayExecutor` in `src/core/`.
-- `noir-projects/`: Aztec contracts. `relay_ledger_contract` is the `RelayLedger`. Its `relay` module holds the
-  types and hashes that the ledger shares with L1.
-- `yarn-project/`: TypeScript workspaces. `relay-lib` (encoding, hashing, pricing), `l1-contracts` (generated ABIs),
-  `noir-contracts.js` (generated L2 bindings), `relayer`, `end-to-end`.
-
-A request is hashed in Noir, decoded in Solidity and rebuilt in TypeScript. A change to its encoding changes all
-three in the same change.
+A request is hashed in Noir (`noir-projects/relay_ledger_contract/src/relay.nr`), decoded in Solidity
+(`l1-contracts/src/core/RelayLib.sol`) and rebuilt in TypeScript (`yarn-project/relay-lib/src/request.ts`). A
+change to its encoding changes all three in the same change.
 
 ## Development commands
 
@@ -28,22 +23,22 @@ Use the narrowest command that covers the changed layer. Run full `./bootstrap.s
 outputs are required.
 
 - All dependencies: `./bootstrap.sh deps`.
-- L1 build or test: `./l1-contracts/bootstrap.sh build` or `./l1-contracts/bootstrap.sh test`.
-- Noir build: `./noir-projects/bootstrap.sh [<package>...]`. Noir test: `./noir-projects/bootstrap.sh test`.
-- TypeScript build or test: `(cd yarn-project && yarn workspace <package-name> run build)`; replace `build` with
-  `test`. `@aztec-relay/noir-contracts.js` needs the Noir build first. `@aztec-relay/l1-contracts` needs the L1 build
-  and then `(cd yarn-project && yarn workspace @aztec-relay/l1-contracts run generate)`, because its `build` does not
+- L1 build: `./l1-contracts/bootstrap.sh build`.
+- Noir build: `./noir-projects/bootstrap.sh [<package>...]`.
+- TypeScript build: `(cd yarn-project && yarn workspace <package-name> run build)`. `@aztec-relay/noir-contracts.js`
+  needs the Noir build first. `@aztec-relay/l1-contracts` needs the L1 build and then
+  `(cd yarn-project && yarn workspace @aztec-relay/l1-contracts run generate)`, because its `build` does not
   regenerate the ABIs.
-- TypeScript e2e: `(cd yarn-project && yarn workspace @aztec-relay/end-to-end run test:e2e)`, after a full
-  `./bootstrap.sh`. The suite starts its own anvil and Aztec node. Add `-t <name>` to run one test.
-- TypeScript lint: `./bootstrap.sh lint <package-dir>...`; omit package directories for full lint.
+- e2e: `(cd yarn-project && yarn workspace @aztec-relay/end-to-end run test:e2e)`, after a full `./bootstrap.sh`.
+  Each suite starts its own anvil and Aztec node. `relay_prover` runs a prover node on wall-clock slots, and takes
+  about five minutes.
+- Lint: `./bootstrap.sh lint <package-dir>...`; omit package directories for full lint.
 - Format: `./bootstrap.sh format`, or `./bootstrap.sh format --check` to check only.
 
 ## Aztec toolchain
 
-Build and test scripts use the aztec-up release pinned in `aztec-toolchain.sh` and call only its prefixed binaries
-(`aztec`, `aztec-nargo`, `aztec-bb`, `aztec-txe`, `aztec-forge`, `aztec-cast`, `aztec-anvil`). Install with
-`aztec-up install <version> && aztec-up use <version>`.
+Build and test scripts use the aztec-up release pinned in `aztec-toolchain.sh` and call only its `aztec-` prefixed
+binaries, such as `aztec-nargo` and `aztec-forge`. Install with `aztec-up install <version> && aztec-up use <version>`.
 
 The same version appears in four places, and they move together: `aztec-toolchain.sh`, the `aztec-version` default
 of `.github/actions/setup-aztec-toolchain`, the `aztec` git tag in `noir-projects/*/Nargo.toml`, and the
@@ -73,14 +68,7 @@ on L1 and credits on L2 in its setup.
 
 All GitHub workflows must use only pinned GitHub Actions: `uses: owner/repo@<full commit SHA> # vX.Y.Z`.
 
-## Comments and docs
+## Comments
 
-Do not write doc comments: no TSDoc or Noir doc comments.
-
-Do not write comments in Solidity files, other than the license header before `pragma`. Only humans write code
-comments in Solidity files.
-
-## Forge environment variables
-
-Calling the `setEnv` cheatcode is banned. Forge runs tests in parallel and they share one process environment, so a
-write in one test changes what another test reads at the same time.
+Do not write comments in any file, including doc comments, unless a human asks for one. The license header
+before `pragma` in Solidity files is the only exception.

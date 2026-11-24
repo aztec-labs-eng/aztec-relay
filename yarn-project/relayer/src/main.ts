@@ -1,5 +1,6 @@
 import { AztecAddress } from '@aztec-labs/aztec.js/addresses';
 import { createAztecNodeClient } from '@aztec-labs/aztec.js/node';
+import { createProverNodeAdminClient } from '@aztec-labs/stdlib/interfaces/server';
 
 import { type Address, type Hex, createPublicClient, defineChain, http } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
@@ -48,6 +49,16 @@ async function main() {
     submitter = new PublicSubmitter(l1, account);
   }
 
+  // With a prover node, the relayer starts a proof when the latency tips pay for it.
+  const proverNodeUrl = process.env.PROVER_NODE_ADMIN_URL;
+  const prover = proverNodeUrl
+    ? {
+        node: createProverNodeAdminClient(proverNodeUrl, {}, undefined, process.env.PROVER_NODE_API_KEY),
+        provingCostPerCheckpoint: BigInt(env('PROVING_COST_PER_CHECKPOINT')),
+        provingSeconds: BigInt(env('PROVING_SECONDS')),
+      }
+    : undefined;
+
   const relayer = new Relayer({
     node: createAztecNodeClient(env('AZTEC_NODE_URL')),
     l1,
@@ -55,6 +66,7 @@ async function main() {
     ledger: AztecAddress.fromStringUnsafe(env('RELAY_LEDGER')),
     vault: env('RELAY_VAULT') as Address,
     statePath: env('RELAYER_STATE_PATH'),
+    prover,
   });
   relayer.start();
   process.once('SIGINT', () => void relayer.stop());

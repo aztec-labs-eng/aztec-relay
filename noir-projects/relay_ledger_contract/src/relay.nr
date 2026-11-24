@@ -14,8 +14,12 @@ pub struct RelayParams {
     pub precondition_message_tx: Option<Field>,
     pub gas_limit: u64,
     pub max_aztec_per_gas: u128,
-    pub tip: u128,
+    pub relay_tip: u128,
     pub deadline: u64,
+    pub latency_tip: u128,
+    // TODO: Once prover node is refactored such that partial epoch proof submission and relaying of the preconditioned
+    // relay requests can be done in one tx we can merge `latency_deadline` with `deadline`.
+    pub latency_deadline: u64,
     pub salt: Field,
 }
 
@@ -26,8 +30,10 @@ pub struct RelayRequest {
     pub calldata_hash: Field,
     pub gas_limit: u64,
     pub max_aztec_per_gas: u128,
-    pub tip: u128,
+    pub relay_tip: u128,
     pub deadline: u64,
+    pub latency_tip: u128,
+    pub latency_deadline: u64,
     pub salt: Field,
 }
 
@@ -37,7 +43,7 @@ impl RelayRequest {
     }
 
     pub fn max_cost(self) -> u128 {
-        (self.gas_limit as u128) * self.max_aztec_per_gas + self.tip
+        (self.gas_limit as u128) * self.max_aztec_per_gas + self.relay_tip + self.latency_tip
     }
 }
 

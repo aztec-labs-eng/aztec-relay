@@ -8,8 +8,10 @@ export interface RelayRequest {
   calldataHash: Hex;
   gasLimit: bigint;
   maxAztecPerGas: bigint;
-  tip: bigint;
+  relayTip: bigint;
   deadline: bigint;
+  latencyTip: bigint;
+  latencyDeadline: bigint;
   salt: Hex;
 }
 
@@ -34,6 +36,8 @@ export function computeRequestId(request: RelayRequest): Hex {
         { type: 'uint128' },
         { type: 'uint128' },
         { type: 'uint64' },
+        { type: 'uint128' },
+        { type: 'uint64' },
         { type: 'bytes32' },
       ],
       [
@@ -42,8 +46,10 @@ export function computeRequestId(request: RelayRequest): Hex {
         request.calldataHash,
         request.gasLimit,
         request.maxAztecPerGas,
-        request.tip,
+        request.relayTip,
         request.deadline,
+        request.latencyTip,
+        request.latencyDeadline,
         request.salt,
       ],
     ),
@@ -54,12 +60,18 @@ export function computeCreditContent(app: Hex, amount: bigint): Hex {
   return sha256ToField(encodeAbiParameters([{ type: 'bytes32' }, { type: 'uint256' }], [app, amount]));
 }
 
+export function lastDeadline(request: RelayRequest): bigint {
+  return request.latencyTip > 0n && request.latencyDeadline > request.deadline
+    ? request.latencyDeadline
+    : request.deadline;
+}
+
 export function maxGasPayment(request: RelayRequest): bigint {
   return request.gasLimit * request.maxAztecPerGas;
 }
 
 export function maxCost(request: RelayRequest): bigint {
-  return maxGasPayment(request) + request.tip;
+  return maxGasPayment(request) + request.relayTip + request.latencyTip;
 }
 
 export function gasPayment(request: RelayRequest, gasUsed: bigint, baseFee: bigint, ethPerFeeAsset: bigint): bigint {

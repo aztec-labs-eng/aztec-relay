@@ -17,8 +17,10 @@ struct RelayRequest {
   bytes32 calldataHash;
   uint64 gasLimit;
   uint128 maxAztecPerGas;
-  uint128 tip;
+  uint128 relayTip;
   uint64 deadline;
+  uint128 latencyTip;
+  uint64 latencyDeadline;
   bytes32 salt;
 }
 
@@ -58,6 +60,23 @@ struct Execution {
   OutboxWitness outbox;
 }
 
+struct LatencyTipClaim {
+  RelayRequest request;
+  OutboxWitness outbox;
+}
+
+enum Payout {
+  None,
+  Relay,
+  LatencyTip
+}
+
+struct HalfPaid {
+  Payout paid;
+  uint64 epoch;
+  uint8 indexInEpoch;
+}
+
 library RelayLib {
   error BatchOverflow();
 
@@ -67,6 +86,10 @@ library RelayLib {
 
   function creditContent(bytes32 _app, uint256 _amount) internal pure returns (bytes32) {
     return Hash.sha256ToField(abi.encode(_app, _amount));
+  }
+
+  function lastDeadline(RelayRequest calldata _request) internal pure returns (uint256) {
+    return _request.latencyTip == 0 ? _request.deadline : Math.max(_request.deadline, _request.latencyDeadline);
   }
 
   function maxGasPayment(RelayRequest calldata _request) internal pure returns (uint256) {

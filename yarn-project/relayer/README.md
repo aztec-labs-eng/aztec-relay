@@ -18,23 +18,32 @@ yarn workspace @aztec-relay/relayer start
 | `AZTEC_NODE_URL` | The Aztec node to scan for requests. |
 | `RELAY_LEDGER` | The `RelayLedger` address on L2. |
 | `RELAY_VAULT` | The `RelayVault` address on L1. |
-| `RELAYER_STATE_PATH` | The state file, see below. |
+| `RELAYER_STATE_PATH` | Path to a JSON file storing the relayer state. |
 | `FLASHBOTS_BLOCK_RANGE` | Optional, mainnet only: how many blocks Flashbots Protect tries a transaction before it drops it. Default 5. |
+| `PROVER_NODE_ADMIN_URL` | Optional: a prover node's admin RPC. It enables latency tips, see below. |
+| `PROVER_NODE_API_KEY` | Optional: its API key. |
+| `PROVING_COST_PER_CHECKPOINT` | With a prover node: the off-chain cost of proving one checkpoint, in AZTEC wei. |
+| `PROVING_SECONDS` | With a prover node: how long a proof takes to land on L1. |
 
 On mainnet the relayer sends through Flashbots Protect, which drops a transaction that would revert. On any other
 chain it sends through `L1_RPC_URL` to the public mempool.
 
-## State file
+## Latency tips
 
-The relayer is paid in two L1 transactions: `executeBatch` runs a request, and `claim` pays for it once the request's
-L2 block is proven. The claim needs the whole request, and the Aztec node drops it once the block is finalized. So the
-relayer keeps each request that it ran with `executeBatch` in a JSON file until it claims it. After a restart it
-reads everything else from the chain again.
+A relay request can carry a latency tip, which the vault pays to the first prover of its checkpoint if the proof lands by
+`latencyDeadline`. With a prover node, the relayer starts a partial epoch proof once the tips it covers pay for its gas
+and `PROVING_COST_PER_CHECKPOINT`. It skips a tip with less than `PROVING_SECONDS` to its deadline, or one that does
+not pay for its own claim. It runs one proof at a time, at most one per `PROVING_SECONDS`, and claims the tips once the
+proof lands.
 
-- It saves a record before it broadcasts the transaction, so a stop or a crash does not lose the claim.
-- It deletes a record when the claim lands, when the request was refunded, when the transaction did not run the
-  request, or once `deadline + CLAIM_WINDOW` has passed without a proof.
-- A missing file is an empty state. The directory must exist and be writable: the relayer writes the file at startup.
+Set on the prover node:
 
-Keep the file on a persistent volume. Give each relayer key its own file, and never share one between processes. A
-relayer started on another key's file deletes that key's records, because it cannot claim them.
+- `PROVER_ID`: the relayer's L1 address.
+- `PROVER_NODE_PROOF_SUBMISSION_TARGET_ADDRESS`: the vault's `TIMESTAMPER`, which records when a proof lands. A proof
+  sent straight to the Rollup earns a tip only if a later proof of its epoch goes through the `TIMESTAMPER` by the
+  tip's deadline.
+- `PROVER_NODE_DISABLE_FULL_EPOCH_PROVING`, optional: the node proves only what the relayer asks for.
+
+The relayer keeps tips in memory. After a restart it finds those of unproven blocks again, but loses one whose proof
+landed before the restart and whose claim did not.
+

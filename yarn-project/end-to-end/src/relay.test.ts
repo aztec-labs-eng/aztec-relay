@@ -1,14 +1,8 @@
-import { OutboxAbi, TestERC20Abi, TestERC20Bytecode, TokenPortalAbi } from '@aztec-foundation/l1-artifacts';
-import { EthAddress } from '@aztec-labs/aztec.js/addresses';
+import { OutboxAbi } from '@aztec-foundation/l1-artifacts';
 import { BatchCall } from '@aztec-labs/aztec.js/contracts';
 import { Fr } from '@aztec-labs/aztec.js/fields';
-import { mintTokensToPrivate } from '@aztec-labs/end-to-end/fixtures/token_utils.js';
-import { deployAndInitializeTokenAndBridgeContracts } from '@aztec-labs/end-to-end/fixtures/utils.js';
-import { deployL1Contract } from '@aztec-labs/ethereum/deploy-l1-contract';
-import { sha256ToField } from '@aztec-labs/foundation/crypto/sha256';
 import { retryUntil } from '@aztec-labs/foundation/retry';
 import { sleep } from '@aztec-labs/foundation/sleep';
-import { computeL2ToL1MessageHash } from '@aztec-labs/stdlib/hash';
 
 import { MockSweeperAbi, RelayExecutorAbi, RelayVaultAbi } from '@aztec-relay/l1-contracts';
 import {
@@ -25,6 +19,7 @@ import { FlashbotsSubmitter, type Relayer, loadExecuted } from '@aztec-relay/rel
 
 import { randomBytes } from 'node:crypto';
 import {
+  type Address,
   type Hex,
   concat,
   custom,
@@ -32,18 +27,21 @@ import {
   keccak256,
   parseEventLogs,
   slice,
-  toFunctionSelector,
   toHex,
 } from 'viem';
 
-import { CLAIM_WINDOW, L1_POLLING_INTERVAL_MS, RelaySetup, type SentRequest } from './test_utils/relay_setup.js';
+import { EXIT_AMOUNT, prepareExit } from './test_utils/exit.js';
+import {
+  CLAIM_WINDOW,
+  L1_POLLING_INTERVAL_MS,
+  RELAY_TIP,
+  RelaySetup,
+  type SentRequest,
+} from './test_utils/relay_setup.js';
 
 const DEPOSIT = 400n * 10n ** 18n;
-// Covers what the gas payment does not: the relayer's overhead around the call, its claim, and its priority fee.
-const TIP = 100n * 10n ** 18n;
+const LATENCY_TIP = 100n * 10n ** 18n;
 const SWEEP_GAS_LIMIT = 100_000n;
-const EXIT_GAS_LIMIT = 300_000n;
-const EXIT_AMOUNT = 1000n;
 
 describe('relay', () => {
   let t: RelaySetup;
@@ -73,8 +71,10 @@ describe('relay', () => {
     calldata: encodeFunctionData({ abi: MockSweeperAbi, functionName: 'sweep', args: [toHex(randomBytes(32))] }),
     gasLimit: SWEEP_GAS_LIMIT,
     maxAztecPerGas: 2n * (await t.aztecPerGas()),
-    tip: TIP,
+    relayTip: RELAY_TIP,
     deadline: (await t.l1Time()) + 600n,
+    latencyTip: 0n,
+    latencyDeadline: 0n,
     salt: randomField(),
     ...overrides,
   });
@@ -137,24 +137,26 @@ describe('relay', () => {
     );
     expect(gasCost).toBeGreaterThan(0n);
     expect(gasCost).toBeLessThan(maxGasPayment(sent.request));
-    expect(await t.aztecBalance(t.relayerAddress)).toEqual(relayerBalance + gasCost + sent.request.tip);
+    expect(await t.aztecBalance(t.relayerAddress)).toEqual(relayerBalance + gasCost + sent.request.relayTip);
     expect(await t.remainder()).toEqual(remainder + maxGasPayment(sent.request) - gasCost);
   });
 
   it('every size', async () => {
     relayer = t.startRelayer();
 
-    // Each request fills one calldata size: a `sweep` and random bytes after it, which the sweeper ignores. The tip
-    // also pays for the calldata in the relayer's transaction: twice what a direct call with that calldata costs.
+    // Each request fills one calldata size: a `sweep` and random bytes after it, which the sweeper ignores. The relay
+    // tip also pays for the calldata in the relayer's transaction: twice what a direct call with that calldata costs.
     const aztecPerGas = ((await t.l1.estimateFeesPerGas()).maxFeePerGas * 10n ** 12n) / (await t.ethPerFeeAsset());
     const requests: RelayRequestParams[] = [];
     for (const size of RELAY_CALLDATA_SIZES) {
       const params = await sweepParams({ deadline: (await t.l1Time()) + 3600n });
       const calldata = concat([params.calldata, toHex(randomBytes(size * 31 - 36))]);
       const calldataGas = await t.l1.estimateGas({ to: t.sweeper, data: calldata });
-      requests.push({ ...params, calldata, tip: TIP + 2n * calldataGas * aztecPerGas });
+      requests.push({ ...params, calldata, relayTip: RELAY_TIP + 2n * calldataGas * aztecPerGas });
     }
-    await t.deposit(requests.reduce((sum, params) => sum + params.gasLimit * params.maxAztecPerGas + params.tip, 0n));
+    await t.deposit(
+      requests.reduce((sum, params) => sum + params.gasLimit * params.maxAztecPerGas + params.relayTip, 0n),
+    );
 
     const sent: SentRequest[] = [];
     for (const params of requests) {
@@ -175,7 +177,7 @@ describe('relay', () => {
     await retryUntil(async () => (await claimed()).length === sent.length, 'claimed', 120, 0.5);
     for (const { args } of await claimed()) {
       const { request } = sent.find(({ id }) => id === args.requestId)!;
-      expect(args.payment!).toBeGreaterThan(request.tip);
+      expect(args.payment!).toBeGreaterThan(request.relayTip);
     }
   });
 
@@ -278,79 +280,8 @@ describe('relay', () => {
     await retryUntil(() => isClaimed(sent), 'claimed', 60, 0.5);
   });
 
-  const prepareExit = async () => {
-    const { wallet, deployL1ContractsValues } = t.context;
-    const { address: underlying } = await deployL1Contract(t.l1, TestERC20Abi, TestERC20Bytecode, [
-      'Underlying',
-      'UND',
-      t.l1.account.address,
-    ]);
-    const { token, bridge, tokenPortalAddress } = await deployAndInitializeTokenAndBridgeContracts(
-      wallet,
-      t.l1,
-      deployL1ContractsValues.l1ContractAddresses.registryAddress,
-      t.app,
-      underlying,
-    );
-    const portal = tokenPortalAddress.toString();
-    await t.sendL1(
-      await t.l1.writeContract({
-        address: underlying.toString(),
-        abi: TestERC20Abi,
-        functionName: 'mint',
-        args: [portal, EXIT_AMOUNT],
-      }),
-    );
-    await mintTokensToPrivate(token, t.app, t.app, EXIT_AMOUNT);
-    const recipient = EthAddress.random();
-    const recipientBalance = () =>
-      t.l1.readContract({
-        address: underlying.toString(),
-        abi: TestERC20Abi,
-        functionName: 'balanceOf',
-        args: [recipient.toString()],
-      });
-
-    // The request carries the calldata of `withdraw` up to the Outbox witness, and names the exit's message as its
-    // precondition message.
-    const nonce = Fr.random();
-    const authwit = await wallet.createAuthWit(t.app, {
-      caller: bridge.address,
-      action: token.methods.burn_private(t.app, EXIT_AMOUNT, nonce),
-    });
-    const exitLeaf = computeL2ToL1MessageHash({
-      l2Sender: bridge.address,
-      l1Recipient: tokenPortalAddress,
-      content: sha256ToField([
-        Buffer.from(toFunctionSelector('withdraw(address,uint256,address)').slice(2), 'hex'),
-        recipient.toBuffer32(),
-        new Fr(EXIT_AMOUNT).toBuffer(),
-        EthAddress.ZERO.toBuffer32(),
-      ]),
-      rollupVersion: new Fr(t.domain.rollupVersion),
-      chainId: new Fr(t.domain.chainId),
-    });
-    const withdraw = encodeFunctionData({
-      abi: TokenPortalAbi,
-      functionName: 'withdraw',
-      args: [recipient.toString(), EXIT_AMOUNT, false, 0n, 0n, 0n, []],
-    });
-    const params: RelayRequestParams = {
-      target: portal,
-      calldata: slice(withdraw, 0, 4 + 3 * 32),
-      preconditionMessage: exitLeaf.toString(),
-      gasLimit: EXIT_GAS_LIMIT,
-      maxAztecPerGas: 2n * (await t.aztecPerGas()),
-      tip: TIP,
-      deadline: (await t.l1Time()) + 600n,
-      salt: randomField(),
-    };
-    const exit = bridge.methods.exit_to_l1_private(token.address, recipient, EXIT_AMOUNT, EthAddress.ZERO, nonce);
-    return { exit, authwit, params, recipientBalance };
-  };
-
   it('exit', async () => {
-    const { exit, authwit, params, recipientBalance } = await prepareExit();
+    const { exit, authwit, params, recipientBalance } = await prepareExit(t);
 
     // The exit and the request for its relay go in one tx.
     relayer = t.startRelayer();
@@ -380,11 +311,11 @@ describe('relay', () => {
       1,
     );
     expect(await t.aztecBalance(t.relayerAddress)).toEqual(relayerBalance + claimed.args.payment!);
-    expect(claimed.args.payment!).toBeGreaterThan(TIP);
+    expect(claimed.args.payment!).toBeGreaterThan(RELAY_TIP);
   });
 
   it('exit in another tx', async () => {
-    const { exit, authwit, params, recipientBalance } = await prepareExit();
+    const { exit, authwit, params, recipientBalance } = await prepareExit(t);
 
     // The exit goes in one tx. The request goes in the next, and names the exit's tx.
     const { receipt: exitReceipt } = await exit.send({ from: t.app, authWitnesses: [authwit] });
@@ -397,7 +328,125 @@ describe('relay', () => {
 
     await t.prove(sent.receipt);
     await retryUntil(async () => (await recipientBalance()) === EXIT_AMOUNT, 'exit executed', 60, 0.5);
-    await retryUntil(async () => (await t.aztecBalance(t.relayerAddress)) > relayerBalance + TIP, 'paid', 60, 0.5);
+    await retryUntil(
+      async () => (await t.aztecBalance(t.relayerAddress)) > relayerBalance + RELAY_TIP,
+      'paid',
+      60,
+      0.5,
+    );
+  });
+
+  const claimLatencyTip = async (sent: SentRequest, account: Address) =>
+    ({
+      address: t.vault,
+      abi: [...RelayVaultAbi, ...OutboxAbi],
+      functionName: 'claimLatencyTips',
+      args: [[{ request: sent.request, outbox: await t.outboxWitness(sent.receipt.txHash, sent.id) }]],
+      account,
+    }) as const;
+
+  const executeAndClaim = async ({ request, params, receipt, id }: SentRequest) =>
+    ({
+      address: t.vault,
+      abi: [...RelayVaultAbi, ...OutboxAbi],
+      functionName: 'executeAndClaim',
+      args: [[{ request, prefix: params.calldata, suffix: '0x', outbox: await t.outboxWitness(receipt.txHash, id) }]],
+    }) as const;
+
+  it('latency tip refund', async () => {
+    const balance = await t.ledgerBalance();
+
+    const prover = t.l1.account.address;
+    const latencyDeadline = (await t.l1Time()) + 300n;
+    const sent = await t.requestRelay(await sweepParams({ latencyTip: LATENCY_TIP, latencyDeadline }));
+    expect(await t.ledgerBalance()).toEqual(balance - maxCost(sent.request));
+    await t.proveAs(prover);
+    await expect(t.l1.simulateContract(await claimLatencyTip(sent, prover))).rejects.toThrow(/NotProvenInTime/);
+    await t.timestampProvenTip();
+
+    await expect(t.l1.simulateContract(await claimLatencyTip(sent, t.relayerAddress))).rejects.toThrow(
+      /NotFirstProver/,
+    );
+
+    await t.sendL1(await t.l1.writeContract(await executeAndClaim(sent)));
+    await expect(t.l1.simulateContract(await executeAndClaim(sent))).rejects.toThrow(/AlreadyPaid/);
+    const remainder = await t.remainder();
+
+    await t.warpL1To(latencyDeadline + 1n);
+    const { result } = await t.l1.simulateContract(await claimLatencyTip(sent, prover));
+    expect(result).toEqual(LATENCY_TIP);
+    await expect(t.l1.simulateContract(await refund(sent))).rejects.toThrow(/RefundTooEarly/);
+
+    await t.warpL1To(sent.request.deadline + CLAIM_WINDOW + 1n);
+    await t.sendL1(await t.l1.writeContract(await refund(sent)));
+    expect(await t.remainder()).toEqual(remainder + LATENCY_TIP);
+    await expect(t.l1.simulateContract(await refund(sent))).rejects.toThrow(/Outbox__AlreadyNullified/);
+    await expect(t.l1.simulateContract(await claimLatencyTip(sent, prover))).rejects.toThrow(
+      /Outbox__AlreadyNullified/,
+    );
+  });
+
+  it('latency tip before the relay payout', async () => {
+    const prover = t.l1.account.address;
+    const sent = await t.requestRelay(
+      await sweepParams({ latencyTip: LATENCY_TIP, latencyDeadline: (await t.l1Time()) + 300n }),
+    );
+    await t.proveAs(prover);
+    await t.timestampProvenTip();
+
+    await t.sendL1(await t.l1.writeContract(await claimLatencyTip(sent, prover)));
+    await expect(t.l1.simulateContract(await claimLatencyTip(sent, prover))).rejects.toThrow(/AlreadyPaid/);
+    const { result } = await t.l1.simulateContract(await executeAndClaim(sent));
+    expect(result).toBeGreaterThan(0n);
+
+    const remainder = await t.remainder();
+    await t.warpL1To(sent.request.deadline + CLAIM_WINDOW + 1n);
+    await t.sendL1(await t.l1.writeContract(await refund(sent)));
+    expect(await t.remainder()).toEqual(remainder + maxGasPayment(sent.request) + RELAY_TIP);
+    await expect(t.l1.simulateContract(await executeAndClaim(sent))).rejects.toThrow(/Outbox__AlreadyNullified/);
+  });
+
+  it('latency tip proven late', async () => {
+    const prover = t.l1.account.address;
+    const sent = await t.requestRelay(
+      await sweepParams({ latencyTip: LATENCY_TIP, latencyDeadline: await t.l1Time() }),
+    );
+    await t.proveAs(prover);
+    await t.timestampProvenTip();
+    await expect(t.l1.simulateContract(await claimLatencyTip(sent, prover))).rejects.toThrow(/NotProvenInTime/);
+
+    const remainder = await t.remainder();
+    await t.warpL1To(sent.request.deadline + CLAIM_WINDOW + 1n);
+    await t.sendL1(await t.l1.writeContract(await refund(sent)));
+    expect(await t.remainder()).toEqual(remainder + maxCost(sent.request));
+  });
+
+  it('unprofitable latency tip', async () => {
+    const amount = await t.proofLatencyTip();
+    await t.deposit(amount);
+    await t.proveAs(t.l1.account.address);
+    const started: number[] = [];
+    const node = {
+      startProof: (epoch: number) => {
+        started.push(epoch);
+        return Promise.resolve('job');
+      },
+      getJobs: () => Promise.resolve([]),
+    };
+    const statePath = t.newStatePath();
+    relayer = t.startRelayer({ statePath, prover: { node, provingCostPerCheckpoint: amount, provingSeconds: 60n } });
+    const sent = await t.requestRelay(
+      await sweepParams({ latencyTip: amount, latencyDeadline: (await t.l1Time()) + 600n }),
+    );
+
+    await retryUntil(() => isSwept(sent.params), 'request executed', 60, 0.5);
+    await sleep(3000);
+    expect(started).toEqual([]);
+
+    await relayer.stop();
+    relayer = t.startRelayer({ statePath, prover: { node, provingCostPerCheckpoint: 0n, provingSeconds: 60n } });
+    await retryUntil(() => Promise.resolve(started.length > 0), 'proof started', 60, 0.5);
+    expect(started).toHaveLength(1);
   });
 
   it('refund', async () => {
@@ -489,7 +538,7 @@ describe('relay', () => {
 
   it('insufficient balance', async () => {
     const balance = await t.ledgerBalance();
-    const params = await sweepParams({ tip: balance });
+    const params = await sweepParams({ relayTip: balance });
     await expect(t.requestRelay(params)).rejects.toThrow(/reverted/);
 
     // The tx is mined with its public part reverted, which drops the request message of its private part.

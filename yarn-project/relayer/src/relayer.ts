@@ -108,7 +108,8 @@ const GAS_LIMIT_BUFFER_PERCENT = 120n;
 // out of gas that `gasleft()` does not count, and the executor measures less than the call cost.
 const MAX_TX_GAS = 2n ** 24n;
 // The relayer's ETH in a simulation. Geth and Anvil simulate only for a sender that can pay the gas cap times
-// `maxFeePerGas`, far more than the tx costs. `maxUint256` would overflow when the call pays ETH back to the sender.
+// `maxFeePerGas`, far more than most relays cost. The gas estimate still checks the real balance, so a lack of ETH
+// shows before submission. Setting `maxUint256` instead would overflow when the call pays ETH back to the sender.
 const SIMULATED_SENDER_BALANCE = 2n ** 128n;
 // A later `claim` of one request can cost about 88k gas, plus up to four new storage slots, one for a latency tip.
 const CLAIM_GAS_ALLOWANCE = 175_000n;

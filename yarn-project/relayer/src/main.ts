@@ -2,10 +2,11 @@ import { AztecAddress } from '@aztec-labs/aztec.js/addresses';
 import { createAztecNodeClient } from '@aztec-labs/aztec.js/node';
 import { createProverNodeAdminClient } from '@aztec-labs/stdlib/interfaces/server';
 
-import { type Address, type Hex, createPublicClient, defineChain, http } from 'viem';
+import { type Address, type Hex, createPublicClient, defineChain } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import { mainnet } from 'viem/chains';
 
+import { redactedHttp } from './redacted_http.js';
 import { Relayer } from './relayer.js';
 import { FlashbotsSubmitter, PublicSubmitter } from './submitter.js';
 
@@ -26,14 +27,14 @@ async function main() {
   if (hostname === 'flashbots.net' || hostname.endsWith('.flashbots.net')) {
     throw new Error('L1_RPC_URL is the RPC for reads, and cannot be Flashbots Protect');
   }
-  const chainId = await createPublicClient({ transport: http(l1RpcUrl) }).getChainId();
+  const chainId = await createPublicClient({ transport: redactedHttp(l1RpcUrl) }).getChainId();
   const chain = defineChain({
     id: chainId,
     name: 'l1',
     nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 },
     rpcUrls: { default: { http: [l1RpcUrl] } },
   });
-  const l1 = createPublicClient({ chain, transport: http(l1RpcUrl) });
+  const l1 = createPublicClient({ chain, transport: redactedHttp(l1RpcUrl) });
   const account = privateKeyToAccount(env('RELAYER_PRIVATE_KEY') as Hex);
 
   // Only mainnet has a Protect endpoint that includes txs. Every other chain sends through the read RPC, to the

@@ -30,12 +30,11 @@ export interface L1Tx {
 
 export interface SentL1Tx {
   hash: Hex;
-  // Resolves with the receipt when the tx is in a block, reverted or not. Resolves with `undefined` when the tx can
-  // no longer land. Rejects when the submitter stops first: the tx can still land.
+  // Resolves with the receipt when the tx is in a block, reverted or not, and with `undefined` when it can no longer
+  // land. Rejects when its outcome is unknown.
   receipt: Promise<TransactionReceipt | undefined>;
 }
 
-// A node can count a nonce well before it serves the receipt of its tx, and giving up early loses the receipt.
 const RECEIPT_READS = 60;
 // A node can drop a tx from its pool, so the public route sends a waiting tx again after this many polls.
 const REBROADCAST_POLLS = 60;
@@ -118,8 +117,9 @@ export abstract class Submitter {
     throw new Error('The submitter stopped before the L1 transaction settled');
   }
 
-  // Reads the receipt of a tx once the chain has used its nonce. No receipt means that another tx took the nonce.
-  protected async minedReceipt(hash: Hex): Promise<TransactionReceipt | undefined> {
+  // Reads the receipt of a tx once the chain has used its nonce. Without a receipt, either the node serves it late or
+  // another tx took the nonce, so the outcome is unknown.
+  protected async minedReceipt(hash: Hex): Promise<TransactionReceipt> {
     let receipt: TransactionReceipt | undefined;
     let reads = 0;
     await this.poll(async () => {
@@ -132,6 +132,9 @@ export abstract class Submitter {
       }
       return receipt !== undefined || ++reads === RECEIPT_READS;
     });
+    if (!receipt) {
+      throw new Error(`The node serves no receipt for L1 transaction ${hash}`);
+    }
     return receipt;
   }
 }
@@ -141,7 +144,7 @@ export class PublicSubmitter extends Submitter {
     return this.l1.sendRawTransaction({ serializedTransaction: raw });
   }
 
-  protected async settle(hash: Hex, nonce: number, raw: Hex): Promise<TransactionReceipt | undefined> {
+  protected async settle(hash: Hex, nonce: number, raw: Hex): Promise<TransactionReceipt> {
     // Nothing declares a tx of the public mempool dead, so the wait ends only when the chain has used the nonce.
     let polls = 0;
     await this.poll(async () => {

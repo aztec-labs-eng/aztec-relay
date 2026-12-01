@@ -361,6 +361,9 @@ export class Relayer {
     }
     const { timestamp } = await this.config.l1.getBlock();
     for (const tracked of [...this.pending.values()]) {
+      if (this.executed.has(tracked.id)) {
+        continue;
+      }
       if (tracked.request.deadline < timestamp) {
         this.pending.delete(tracked.id);
         this.log.info(`Relay request ${tracked.id} expired`);
@@ -498,6 +501,7 @@ export class Relayer {
       // receipt late, so an entry without one waits out the claim window, as an entry without a proof does.
       if (receipt) {
         entry.receipt = receipt;
+        this.pending.delete(entry.id);
         this.log.info(`Relay request ${entry.id} ran in L1 transaction ${entry.l1TxHash}`);
       } else if (mined || lastDeadline(entry.request) + claimWindow < timestamp) {
         this.executed.delete(entry.id);
@@ -744,7 +748,7 @@ export class Relayer {
   }
 
   // Sends the tx and returns, so the next tx of the poll can go out. `onSuccess` runs when the tx is in a block, and
-  // `onFailure` when it reverts or dies. A stop runs neither.
+  // `onFailure` when it reverts or dies. A tx without a known outcome runs neither.
   async #send(tx: L1Tx, { onSigned, onSuccess, onFailure }: SendHandlers): Promise<void> {
     const { hash, receipt } = await this.config.submitter.send(tx, onSigned);
     this.inFlight.push(

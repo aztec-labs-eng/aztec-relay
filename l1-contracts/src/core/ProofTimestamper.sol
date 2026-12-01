@@ -27,7 +27,7 @@ contract ProofTimestamper is IProofTimestamper {
       // The proof moves the proven tip, so this is when its last checkpoint got proven.
       ROLLUP.submitEpochRootProof(_args);
       proofTimes[_args.end] = block.timestamp;
-    // We store this info as the Rollup forgets old checkpoints' epochs, and a latency tip can be claimed later.
+      // We store this info as the Rollup forgets old checkpoints' epochs, and a latency tip can be claimed later.
       firstCheckpoints[ROLLUP.getEpochForCheckpoint(_args.start)] = _args.start;
     } else if (_endsEpoch(_args.end, tips.pending)) {
       // Another proof got there first. A full-epoch proof still earns the prover a share of the epoch rewards, but

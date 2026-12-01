@@ -107,6 +107,9 @@ const GAS_LIMIT_BUFFER_PERCENT = 120n;
 // The most gas that a tx of the relayer gets: the cap of EIP-7825. With EIP-8037, a tx with more pays for new state
 // out of gas that `gasleft()` does not count, and the executor measures less than the call cost.
 const MAX_TX_GAS = 2n ** 24n;
+// The relayer's ETH in a simulation. Geth and Anvil simulate only for a sender that can pay the gas cap times
+// `maxFeePerGas`, far more than the tx costs. `maxUint256` would overflow when the call pays ETH back to the sender.
+const SIMULATED_SENDER_BALANCE = 2n ** 128n;
 // A later `claim` of one request can cost about 88k gas, plus up to four new storage slots, one for a latency tip.
 const CLAIM_GAS_ALLOWANCE = 175_000n;
 // As many claims as fit one tx under the gas cap.
@@ -395,6 +398,7 @@ export class Relayer {
     // The simulation runs at the gas cap. A node's default is above it, and there the executor would measure less
     // than it does in the tx.
     const sender = { account: submitter.address, gas: MAX_TX_GAS, ...quote.fees };
+    const stateOverride = [{ address: submitter.address, balance: SIMULATED_SENDER_BALANCE }];
 
     if (requestWitness) {
       const execution = { request, prefix: params.calldata, suffix, outbox: toOutboxWitness(requestWitness) };
@@ -404,7 +408,7 @@ export class Relayer {
         functionName: 'executeAndClaim',
         args: [[execution]],
       } as const;
-      const { result: payment } = await l1.simulateContract({ ...call, ...sender });
+      const { result: payment } = await l1.simulateContract({ ...call, ...sender, stateOverride });
       const gas = await l1.estimateContractGas({ ...call, ...sender });
       if (this.#covers(`Relay request ${id}`, payment, gas, quote)) {
         await this.#send(
@@ -434,7 +438,7 @@ export class Relayer {
       functionName: 'executeBatch',
       args: [[relayCall]],
     } as const;
-    const { result } = await l1.simulateContract({ ...call, ...sender });
+    const { result } = await l1.simulateContract({ ...call, ...sender, stateOverride });
     const gas = await l1.estimateContractGas({ ...call, ...sender });
     const payment = gasPayment(request, result[1][0], quote.baseFee, quote.ethPerFeeAsset) + request.relayTip;
     if (!this.#covers(`Relay request ${id}`, payment, gas + CLAIM_GAS_ALLOWANCE, quote)) {

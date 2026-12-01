@@ -10,14 +10,16 @@ This plan covers what needs to get done until we get the new relayers to prod an
 
 ## zk.money/oxide tasks
 
-- ZK1 - Have the UI broadcast relay request just in time - in a block-the-UI way as opposed to ahead of time as we do for SIPAs
+- ZK1 - Have the UI broadcast relay request just in time
+      - implement this as late as possible to not deteriorate UX unnecessarily soon
+      - https://linear.app/aztec-labs/issue/OX-2624/wallet-broadcast-sipa-sweeps-only-after-funds-arrive-and-drop-the-sipa
 - ZK2 - Have the frontend fetch the TEE finalization signature (this is currently done by the old relayers)
     - Note that his will force 2 L2 txs exit flow (it's currently one L2 tx)
 - ZK3 - Have zk.money watch the fpc funder and submit the sweep request (as opposed to the relayer needing to watch this)
 - ZK4 - Figure out new FPC design and implement it
 - ZK5 - Transform the FPC funder into a some kind of pool contract that funds both RelayVault.sol and the FPC
     - This needs designing as its desirable to intelligently balance the flow of funds between the vault and the FPC
-- ZK6 - Have all of zk.money use the new relayers for everything but the fast proofs
+- ZK6 - Have all of zk.money use the new relayers for everything
     - This will almost certainly uncover issues in the relayer so expect to upstream fixes as necessary
     - This includes setting latency tips on exits
 

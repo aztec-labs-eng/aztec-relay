@@ -5,56 +5,24 @@ on:
   push:
     branches: [main]
 
-permissions: read-all
+permissions:
+  contents: read
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref_name != 'main' }}
 
 jobs:
-  l1-contracts:
-    name: forge format + build + test
+  ci:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          submodules: true
+          persist-credentials: false
 
-      - name: Set up toolchain (node + aztec)
-        uses: ./.github/actions/setup-aztec-toolchain
+      - uses: ./.github/actions/setup-aztec-toolchain
 
-      - run: ./l1-contracts/bootstrap.sh deps
-      - run: ./l1-contracts/bootstrap.sh format --check
-      - run: ./l1-contracts/bootstrap.sh build
-      - run: ./l1-contracts/bootstrap.sh test
+      - run: sudo apt-get update && sudo apt-get install -y parallel
 
-  noir-projects:
-    name: noir format + test
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-
-      - name: Set up toolchain (node + aztec)
-        uses: ./.github/actions/setup-aztec-toolchain
-
-      - run: ./noir-projects/bootstrap.sh format --check
-      - run: ./noir-projects/bootstrap.sh test
-
-  yarn-project:
-    name: full build + yarn-project format, lint, test, e2e
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-
-      - name: Set up toolchain (node + aztec)
-        uses: ./.github/actions/setup-aztec-toolchain
-
-      - name: Install GNU parallel (noir-projects/bootstrap.sh)
-        run: sudo apt-get update && sudo apt-get install -y parallel
-
-      - run: ./bootstrap.sh build
-      - run: (cd yarn-project && ./bootstrap.sh format --check)
-      - run: ./bootstrap.sh lint
-      - run: (cd yarn-project && ./bootstrap.sh test)
-      - name: e2e tests
-        env:
-          LOG_LEVEL: warn
-        run: (cd yarn-project && yarn workspace @aztec-relay/end-to-end run test:e2e)
+      - run: exec ./bootstrap.sh ci

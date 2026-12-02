@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
-# Local build, format, lint, and test entry point. No deployment is performed.
-set -euo pipefail
-cd "$(dirname "$0")"
+repo=$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)
+if [ "$(git -C "$repo" submodule status ci3 | cut -c1)" != " " ]; then
+  git -C "$repo" submodule update --init --depth 1 --quiet ci3 >&2 || exit 1
+fi
+[ "${1:-}" = "init" ] && exit 0
+
+source "$repo/ci3/source_bootstrap"
 
 deps() {
   ./l1-contracts/bootstrap.sh deps
@@ -36,6 +40,23 @@ test_cmd() {
   fi
 }
 
+e2e() {
+  (cd yarn-project && LOG_LEVEL=warn yarn workspace @aztec-relay/end-to-end run test:e2e)
+}
+
+ci() {
+  build
+  format --check
+  lint
+  test_cmd
+  e2e
+  ./release-image/bootstrap.sh
+}
+
+release() {
+  ./release-image/bootstrap.sh release
+}
+
 # Only remove known build outputs. Untracked source and fixtures are kept.
 clean_lite() {
   ./noir-projects/bootstrap.sh clean-lite
@@ -43,17 +64,28 @@ clean_lite() {
   (cd yarn-project && ./bootstrap.sh clean-lite)
 }
 
-cmd="${1:-build}"
-shift || true
 case "$cmd" in
-  build)      build ;;
+  ""|build)   build ;;
   deps)       deps ;;
   format)     format "$@" ;;
   lint)       lint "$@" ;;
   test)       test_cmd "$@" ;;
+  e2e)        e2e ;;
+  ci)
+    export CI=1
+    ci
+    ;;
+  ci-release)
+    export CI=1
+    semver check "$REF_NAME" || exit 1
+    build
+    ./release-image/bootstrap.sh
+    release
+    ;;
+  release)    release ;;
   clean|clean-lite) clean_lite ;;
   *)
-    echo "Usage: $0 [build|deps|format [--check]|lint [<package-dir>...]|test|clean|clean-lite]" >&2
+    echo "Usage: $0 [init|build|deps|format [--check]|lint [<package-dir>...]|test|e2e|ci|ci-release|release|clean|clean-lite]" >&2
     exit 1
     ;;
 esac

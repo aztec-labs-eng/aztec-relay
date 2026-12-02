@@ -1,0 +1,10 @@
+*
+!/yarn-project/package.json
+!/yarn-project/yarn.lock
+!/yarn-project/.yarnrc.yml
+!/yarn-project/*/package.json
+!/yarn-project/relayer/dest/
+!/yarn-project/relay-lib/dest/
+!/yarn-project/l1-contracts/dest/
+!/yarn-project/noir-contracts.js/dest/
+!/yarn-project/noir-contracts.js/artifacts/

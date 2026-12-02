@@ -1,14 +1,16 @@
 import { AztecAddress } from '@aztec-labs/aztec.js/addresses';
 import { createAztecNodeClient } from '@aztec-labs/aztec.js/node';
+import { EthAddress } from '@aztec-labs/foundation/eth-address';
+import { RemoteSigner } from '@aztec-labs/node-keystore';
 import { createProverNodeAdminClient } from '@aztec-labs/stdlib/interfaces/server';
 
-import { type Address, type Hex, createPublicClient, defineChain } from 'viem';
+import { type Address, type Hex, createPublicClient, defineChain, serializeTransaction } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import { mainnet } from 'viem/chains';
 
 import { redactedHttp } from './redacted_http.js';
 import { Relayer } from './relayer.js';
-import { FlashbotsSubmitter, PublicSubmitter } from './submitter.js';
+import { FlashbotsSubmitter, PublicSubmitter, type TransactionAccount } from './submitter.js';
 
 const DEFAULT_FLASHBOTS_BLOCK_RANGE = 5;
 
@@ -18,6 +20,24 @@ function env(name: string): string {
     throw new Error(`${name} is not set`);
   }
   return value;
+}
+
+async function createAccount(): Promise<TransactionAccount> {
+  const web3SignerUrl = process.env.WEB3_SIGNER_URL;
+  if (!web3SignerUrl) {
+    return privateKeyToAccount(env('RELAYER_PRIVATE_KEY') as Hex);
+  }
+
+  const address = env('RELAYER_ADDRESS') as Address;
+  await RemoteSigner.validateAccess(web3SignerUrl, [address]);
+  const signer = new RemoteSigner(EthAddress.fromString(address), web3SignerUrl);
+  return {
+    address,
+    async signTransaction(transaction) {
+      const signature = await signer.signTransaction(transaction);
+      return serializeTransaction(transaction, signature.toViemTransactionSignature());
+    },
+  };
 }
 
 async function main() {
@@ -35,7 +55,7 @@ async function main() {
     rpcUrls: { default: { http: [l1RpcUrl] } },
   });
   const l1 = createPublicClient({ chain, transport: redactedHttp(l1RpcUrl) });
-  const account = privateKeyToAccount(env('RELAYER_PRIVATE_KEY') as Hex);
+  const account = await createAccount();
 
   // Only mainnet has a Protect endpoint that includes txs. Every other chain sends through the read RPC, to the
   // public mempool.

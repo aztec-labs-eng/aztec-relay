@@ -1512,6 +1512,7 @@ __metadata:
   dependencies:
     "@aztec-labs/aztec.js": "npm:6.0.0"
     "@aztec-labs/foundation": "npm:6.0.0"
+    "@aztec-labs/node-keystore": "npm:6.0.0"
     "@aztec-labs/stdlib": "npm:6.0.0"
     "@aztec-relay/l1-contracts": "workspace:^"
     "@aztec-relay/noir-contracts.js": "workspace:^"

@@ -127,6 +127,7 @@ const PROOF_GAS = 1_500_000n;
 const PROOF_GAS_PER_CHECKPOINT = 37_000n;
 const PROVER_NODE_SYNC_MS = 1000;
 const TX_BASE_GAS = 21_000n;
+const L1_BLOCKS_PER_DAY = 7_200n;
 const RETRY_BACKOFF_MS = 1000;
 const MAX_RETRY_BACKOFF_MS = 15 * 60 * 1000;
 
@@ -153,7 +154,6 @@ export class Relayer {
 
   constructor(private readonly config: RelayerConfig) {
     this.loop = new RunningPromise(() => this.runOnce(), this.log, config.pollIntervalMs ?? 1000);
-    // The entries go in before the first scan, so the scan does not put an executed request back in `pending`.
     for (const record of loadExecuted(config.statePath)) {
       const id = computeRequestId(record.request);
       this.executed.set(id, { ...record, id });
@@ -302,16 +302,13 @@ export class Relayer {
         this.log.info(`Discovered latency tip of ${request.latencyTip} AZTEC wei on relay request ${id}`);
       }
       const executed = this.executed.get(id);
-      if (executed) {
-        // After its block is dropped, a request can come back in another tx. The claim needs the witness of that tx.
-        if (!executed.l2TxHash.equals(txHash)) {
-          executed.l2TxHash = txHash;
-          this.#save();
-        }
-      } else {
-        this.pending.set(id, tracked);
-        this.log.info(`Discovered relay request ${id}`);
+      // After its block is dropped, a request can come back in another tx. The claim needs the witness of that tx.
+      if (executed && !executed.l2TxHash.equals(txHash)) {
+        executed.l2TxHash = txHash;
+        this.#save();
       }
+      this.pending.set(id, tracked);
+      this.log.info(`Discovered relay request ${id}`);
     }
   }
 
@@ -384,13 +381,13 @@ export class Relayer {
     if (this.pending.size === 0) {
       return;
     }
-    const [{ timestamp }, quote] = await Promise.all([this.config.l1.getBlock(), this.#quote()]);
+    const { l1 } = this.config;
+    const { executor } = await this.#context();
+    const [{ number, timestamp }, quote] = await Promise.all([l1.getBlock(), this.#quote()]);
+    const fromBlock = number > L1_BLOCKS_PER_DAY ? number - L1_BLOCKS_PER_DAY : 0n;
     const now = Date.now();
     for (const tracked of [...this.pending.values()]) {
       const { id, request } = tracked;
-      if (this.executed.has(id)) {
-        continue;
-      }
       if (request.deadline < timestamp) {
         this.pending.delete(id);
         this.log.info(`Relay request ${id} expired`);
@@ -403,6 +400,22 @@ export class Relayer {
         continue;
       }
       try {
+        // Check if a pending relay request was already executed and delete if yes.
+        const [ran] = await l1.getContractEvents({
+          address: executor,
+          abi: RelayExecutorAbi,
+          eventName: 'CallExecuted',
+          args: { requestId: id },
+          fromBlock,
+        });
+        if (ran) {
+          this.pending.delete(id);
+          this.log.info(`Relay request ${id} is done: its call ran in L1 transaction ${ran.transactionHash}`);
+          continue;
+        }
+        if (this.executed.has(id)) {
+          continue;
+        }
         if (await this.#executeOne(tracked, quote)) {
           continue;
         }

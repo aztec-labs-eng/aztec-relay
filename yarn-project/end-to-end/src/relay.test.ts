@@ -294,6 +294,35 @@ describe('relay', () => {
     await retryUntil(() => isClaimed(sent), 'claimed', 60, 0.5);
   });
 
+  it('does not run a request that another relayer already ran', async () => {
+    const first = await t.requestRelay(
+      await sweepParams({
+        calldata: encodeFunctionData({ abi: MockSweeperAbi, functionName: 'swept', args: [toHex(randomBytes(32))] }),
+      }),
+    );
+    await t.sendL1(
+      await t.l1.writeContract({
+        address: t.executor,
+        abi: RelayExecutorAbi,
+        functionName: 'executeBatch',
+        args: [[{ request: first.request, prefix: first.params.calldata, suffix: '0x' }]],
+      }),
+    );
+
+    relayer = t.startRelayer();
+    const later = await t.requestRelay(await sweepParams());
+    await retryUntil(() => isSwept(later.params), 'later request executed', 60, 0.5);
+
+    const executed = await t.l1.getContractEvents({
+      address: t.executor,
+      abi: RelayExecutorAbi,
+      eventName: 'CallExecuted',
+      args: { requestId: first.id },
+      fromBlock: 0n,
+    });
+    expect(executed).toHaveLength(1);
+  });
+
   it('exit', async () => {
     const { exit, authwit, params, recipientBalance } = await prepareExit(t);
 

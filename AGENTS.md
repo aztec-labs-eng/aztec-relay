@@ -25,6 +25,7 @@ outputs are required.
 - All dependencies: `./bootstrap.sh deps`.
 - L1 build: `./l1-contracts/bootstrap.sh build`.
 - Noir build: `./noir-projects/bootstrap.sh [<package>...]`.
+- Noir tests: `./noir-projects/bootstrap.sh test`. It compiles the contracts and runs the TXE tests.
 - TypeScript build: `(cd yarn-project && yarn workspace <package-name> run build)`. `@aztec-relay/noir-contracts.js`
   needs the Noir build first. `@aztec-relay/l1-contracts` needs the L1 build and then
   `(cd yarn-project && yarn workspace @aztec-relay/l1-contracts run generate)`, because its `build` does not
@@ -61,8 +62,9 @@ balance.
 
 ## Tests
 
-Do not write unit tests in Noir, forge or jest. The e2e tests are the only tests, one per case. Every test deposits
-on L1 and credits on L2 in its setup.
+Do not write Typescript unit tests - only write unit tests for contracts.
+
+Typescript code will only get tested by an e2e test.
 
 ## GitHub workflows
 

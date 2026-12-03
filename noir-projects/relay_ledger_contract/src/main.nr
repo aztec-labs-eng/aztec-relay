@@ -1,4 +1,5 @@
 mod relay;
+mod test;
 
 use aztec::macros::aztec;
 
@@ -9,7 +10,7 @@ pub contract RelayLedger {
         context::PrivateContext,
         macros::{events::event, functions::{external, only_self, view}, storage::storage},
         oracle::get_contract_instance::get_contract_instance,
-        protocol::{address::{AztecAddress, EthAddress}, traits::Serialize},
+        protocol::{address::{AztecAddress, EthAddress}, constants::MAX_TX_LIFETIME, traits::Serialize},
         state_vars::{Map, PublicMutable},
     };
 
@@ -100,6 +101,9 @@ pub contract RelayLedger {
     fn request_relay<let N: u32>(context: &mut PrivateContext, params: RelayParams, calldata: [Field; N]) -> Field {
         // An L1 `address` cannot hold more than 160 bits, so a larger target would give an id that L1 cannot rebuild.
         params.target.validate();
+        // The deadline is at most a day away.
+        let now = context.get_anchor_block_header().timestamp();
+        assert(params.deadline <= now + MAX_TX_LIFETIME, "Deadline too far in the future");
         let ledger = context.this_address();
         let request = RelayRequest {
             app: context.maybe_msg_sender().unwrap(),

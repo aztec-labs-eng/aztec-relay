@@ -24,7 +24,7 @@ A request names one L1 call and caps what the app pays for it.
 | `gasLimit` | The gas limit of the call. |
 | `maxAztecPerGas` | The most AZTEC that the app pays per unit of gas. |
 | `relayTip` | The AZTEC that the relayer gets on top of the gas payment. |
-| `deadline` | The L1 timestamp after which the call cannot run. |
+| `deadline` | The L1 timestamp after which the call cannot run. Can be at most a day in the future. |
 | `latencyTip` | The AZTEC that the first prover of the request's checkpoint gets. Zero offers none. See [Latency tips](#latency-tips). |
 | `latencyDeadline` | The L1 timestamp by which that proof must land. |
 | `salt` | Tells apart two requests that are otherwise equal. |
@@ -124,8 +124,7 @@ executor's overhead, the claim and the priority fee.
 
 ## Relayer
 
-A relayer rebuilds each request from its tx, and trusts it only if the tx sent its request message. It executes a
-request when the payment covers its L1 cost, and tries the others again until their deadline.
+A relayer rebuilds each request from its tx, and trusts it only if the tx sent its request message.
 
 It simulates each batch first. A call can still pass in simulation and revert on L1: a malicious app can build one
 that does, and another relayer can run the request first. The reverted transaction costs the relayer gas. A relayer

@@ -14,6 +14,8 @@ import {
   maxGasPayment,
   receiptLeaf,
   receiptTree,
+  requestMessageLeaf,
+  toRelayRequest,
 } from '@aztec-relay/relay-lib';
 import { FlashbotsSubmitter, type Relayer, loadExecuted } from '@aztec-relay/relayer';
 
@@ -334,6 +336,20 @@ describe('relay', () => {
       60,
       0.5,
     );
+  });
+
+  it('runs a request as soon as its precondition is proven, without waiting out its backoff', async () => {
+    const params = await sweepParams();
+    const id = computeRequestId(toRelayRequest(t.app, params));
+    const sent = await t.requestRelay({ ...params, preconditionMessage: requestMessageLeaf(id, t.domain).toString() });
+
+    const started = Date.now();
+    relayer = t.startRelayer();
+    await sleep(20_000);
+
+    await t.prove(sent.receipt);
+    const backoffEnd = new Date(started + 1_000 + 2_000 + 4_000 + 8_000 + 16_000);
+    await retryUntil(() => isSwept(sent.params), 'request executed', { deadline: backoffEnd }, 0.5);
   });
 
   const claimLatencyTip = async (sent: SentRequest, account: Address) =>

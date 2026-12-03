@@ -33,7 +33,9 @@ import {
 
 import {
   type Address,
+  BaseError,
   type Chain,
+  ContractFunctionRevertedError,
   type Hex,
   type PublicClient,
   type TransactionReceipt,
@@ -74,6 +76,8 @@ interface TrackedRequest {
   txHash: TxHash;
   blockNumber: number;
   leaf: Fr;
+  dueAt: number;
+  failures: number;
 }
 
 // A request that the relayer signed an `executeBatch` for and has not claimed.
@@ -122,6 +126,9 @@ type Payout = (typeof PAYOUT)[keyof typeof PAYOUT];
 const PROOF_GAS = 1_500_000n;
 const PROOF_GAS_PER_CHECKPOINT = 37_000n;
 const PROVER_NODE_SYNC_MS = 1000;
+const TX_BASE_GAS = 21_000n;
+const RETRY_BACKOFF_MS = 1000;
+const MAX_RETRY_BACKOFF_MS = 15 * 60 * 1000;
 
 export class Relayer {
   private readonly log = createLogger('aztec-relay:relayer');
@@ -133,6 +140,7 @@ export class Relayer {
   private readonly loop: RunningPromise;
   private readonly inFlight: Promise<void>[] = [];
   private scanned?: L2BlockId;
+  private provenBlockNumber?: number;
   private l1Context?: {
     executor: Address;
     rollup: Address;
@@ -209,6 +217,14 @@ export class Relayer {
     const { node, ledger } = this.config;
     // The scan goes up to the proposed tip, so the relayer finds a request before its checkpoint is on L1.
     const { proposed, proven } = await node.getChainTips();
+    if (proven.block.number !== this.provenBlockNumber) {
+      this.provenBlockNumber = proven.block.number;
+      const now = Date.now();
+      for (const tracked of this.pending.values()) {
+        tracked.dueAt = now;
+        tracked.failures = 0;
+      }
+    }
     // Older requests are skipped at startup: the node drops the payload of a tx once the tx is finalized.
     this.scanned ??= proven.block;
     // A block that is not proven can still be replaced. If the last scanned block was replaced, the scan starts
@@ -271,7 +287,16 @@ export class Relayer {
         this.log.warn(`Tx ${txHash.toString()} carries a relay payload without its request message`);
         continue;
       }
-      const tracked = { id, request, params, txHash, blockNumber: effect.l2BlockNumber, leaf };
+      const tracked = {
+        id,
+        request,
+        params,
+        txHash,
+        blockNumber: effect.l2BlockNumber,
+        leaf,
+        dueAt: Date.now(),
+        failures: 0,
+      };
       if (prover && request.latencyTip > 0n) {
         this.latencyTips.set(id, tracked);
         this.log.info(`Discovered latency tip of ${request.latencyTip} AZTEC wei on relay request ${id}`);
@@ -359,25 +384,44 @@ export class Relayer {
     if (this.pending.size === 0) {
       return;
     }
-    const { timestamp } = await this.config.l1.getBlock();
+    const [{ timestamp }, quote] = await Promise.all([this.config.l1.getBlock(), this.#quote()]);
+    const now = Date.now();
     for (const tracked of [...this.pending.values()]) {
-      if (this.executed.has(tracked.id)) {
+      const { id, request } = tracked;
+      if (this.executed.has(id)) {
         continue;
       }
-      if (tracked.request.deadline < timestamp) {
-        this.pending.delete(tracked.id);
-        this.log.info(`Relay request ${tracked.id} expired`);
+      if (request.deadline < timestamp) {
+        this.pending.delete(id);
+        this.log.info(`Relay request ${id} expired`);
+        continue;
+      }
+      if (now < tracked.dueAt) {
+        continue;
+      }
+      if (!this.#covers(`The relay tip of relay request ${id}`, request.relayTip, TX_BASE_GAS, quote)) {
         continue;
       }
       try {
-        await this.#executeOne(tracked);
+        if (await this.#executeOne(tracked, quote)) {
+          continue;
+        }
       } catch (err) {
-        this.log.warn(`Relay request ${tracked.id} cannot run now: ${String(err)}`);
+        this.log.warn(`Relay request ${id} cannot run now: ${String(err)}`);
+        if (!isRevert(err)) {
+          continue;
+        }
       }
+      this.#backOff(tracked);
     }
   }
 
-  async #executeOne(tracked: TrackedRequest): Promise<void> {
+  #backOff(tracked: TrackedRequest): void {
+    tracked.failures++;
+    tracked.dueAt = Date.now() + Math.min(RETRY_BACKOFF_MS * 2 ** (tracked.failures - 1), MAX_RETRY_BACKOFF_MS);
+  }
+
+  async #executeOne(tracked: TrackedRequest, quote: Quote): Promise<boolean> {
     const { node, l1, submitter, vault } = this.config;
     const { executor } = await this.#context();
     const { id, request, params } = tracked;
@@ -392,13 +436,11 @@ export class Relayer {
         Fr.fromHexString(params.preconditionMessage),
       );
       if (!witness) {
-        return;
+        return false;
       }
       suffix = outboxSuffix(params.calldata, toOutboxWitness(witness));
     }
-    // One quote prices the payment and the cost. A simulation without fees runs with a base fee of zero on some
-    // nodes, and then prices the gas at zero.
-    const quote = await this.#quote();
+    // A simulation without fees runs with a base fee of zero on some nodes, and then prices the gas at zero.
     // The simulation runs at the gas cap. A node's default is above it, and there the executor would measure less
     // than it does in the tx.
     const sender = { account: submitter.address, gas: MAX_TX_GAS, ...quote.fees };
@@ -414,18 +456,19 @@ export class Relayer {
       } as const;
       const { result: payment } = await l1.simulateContract({ ...call, ...sender, stateOverride });
       const gas = await l1.estimateContractGas({ ...call, ...sender });
-      if (this.#covers(`Relay request ${id}`, payment, gas, quote)) {
-        await this.#send(
-          { to: vault, data: encodeFunctionData(call), gas: withBuffer(gas), ...quote.fees },
-          {
-            onSuccess: () => {
-              this.pending.delete(id);
-              this.log.info(`Executed and claimed relay request ${id} for ${payment} AZTEC wei`);
-            },
-          },
-        );
+      if (!this.#covers(`Relay request ${id}`, payment, gas, quote)) {
+        return false;
       }
-      return;
+      await this.#send(
+        { to: vault, data: encodeFunctionData(call), gas: withBuffer(gas), ...quote.fees },
+        {
+          onSuccess: () => {
+            this.pending.delete(id);
+            this.log.info(`Executed and claimed relay request ${id} for ${payment} AZTEC wei`);
+          },
+        },
+      );
+      return true;
     }
 
     const relayCall = {
@@ -446,7 +489,7 @@ export class Relayer {
     const gas = await l1.estimateContractGas({ ...call, ...sender });
     const payment = gasPayment(request, result[1][0], quote.baseFee, quote.ethPerFeeAsset) + request.relayTip;
     if (!this.#covers(`Relay request ${id}`, payment, gas + CLAIM_GAS_ALLOWANCE, quote)) {
-      return;
+      return false;
     }
     // The entry is on disk before the tx can land, so a stop or a crash keeps it. A tx that lands leaves the entry
     // to the next `#resolve`. A tx that does not deletes it, and the request stays in `pending`.
@@ -475,6 +518,7 @@ export class Relayer {
       forget();
       throw err;
     }
+    return true;
   }
 
   // An entry has no receipt until this reads the receipt of its tx: on the poll after the tx, or after a restart.
@@ -764,6 +808,10 @@ export class Relayer {
         .catch(err => this.log.warn(`L1 transaction ${hash} has no outcome: ${String(err)}`)),
     );
   }
+}
+
+function isRevert(err: unknown): boolean {
+  return err instanceof BaseError && err.walk(cause => cause instanceof ContractFunctionRevertedError) !== null;
 }
 
 function withBuffer(gas: bigint): bigint {

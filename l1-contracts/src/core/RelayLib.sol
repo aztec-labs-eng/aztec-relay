@@ -25,12 +25,9 @@ struct RelayRequest {
 }
 
 struct RelayCall {
-  bytes32 requestId;
-  address target;
+  RelayRequest request;
   bytes prefix;
   bytes suffix;
-  uint256 gasLimit;
-  uint64 deadline;
 }
 
 struct OutboxWitness {
@@ -108,27 +105,22 @@ library RelayLib {
     return Math.min(cost, gasUsed * _request.maxAztecPerGas);
   }
 
-  function receiptLeaf(bytes32 _requestId, address _target, bytes32 _calldataHash, uint256 _gasLimit, uint256 _gasUsed)
-    internal
-    pure
-    returns (bytes32)
-  {
-    return keccak256(abi.encode(_requestId, _target, _calldataHash, _gasLimit, _gasUsed));
+  function receiptLeaf(bytes32 _requestId, uint256 _gasUsed) internal pure returns (bytes32) {
+    return keccak256(bytes.concat(keccak256(abi.encode(_requestId, _gasUsed))));
   }
 
   function batchKey(address _relayer, bytes32 _receiptsRoot) internal pure returns (bytes32) {
     return keccak256(abi.encode(_relayer, _receiptsRoot));
   }
 
-  function packBatch(uint256 _time, uint256 _baseFee, uint256 _ethPerFeeAsset) internal pure returns (uint256) {
-    require(_time < 1 << 64 && _baseFee < 1 << 96 && _ethPerFeeAsset < 1 << 96, BatchOverflow());
-    return _time | (_baseFee << 64) | (_ethPerFeeAsset << 160);
+  function packBatch(uint256 _baseFee, uint256 _ethPerFeeAsset) internal pure returns (uint256) {
+    require(_baseFee < 1 << 96 && _ethPerFeeAsset < 1 << 96, BatchOverflow());
+    return _baseFee | (_ethPerFeeAsset << 96);
   }
 
-  function unpackBatch(uint256 _packed) internal pure returns (uint256 time, uint256 baseFee, uint256 ethPerFeeAsset) {
-    time = uint64(_packed);
-    baseFee = uint96(_packed >> 64);
-    ethPerFeeAsset = _packed >> 160;
+  function unpackBatch(uint256 _packed) internal pure returns (uint256 baseFee, uint256 ethPerFeeAsset) {
+    baseFee = uint96(_packed);
+    ethPerFeeAsset = _packed >> 96;
   }
 
   function merkleRoot(bytes32[] memory _leaves) internal pure returns (bytes32) {

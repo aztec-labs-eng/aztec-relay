@@ -59,13 +59,13 @@ is not in the figure. The dashed edge is the payment to the relayer.
    node before the tx is finalized. The app computes `calldataHash` off-chain, and the ledger does not check it
    against the calldata. The relayer recomputes it and skips a request whose calldata does not match.
 3. **Execute.** A relayer calls `executeBatch` on the executor with one or more requests. For each, the executor
-   checks the deadline, calls the target with `gasLimit`, and measures the gas that the call used. One failed call
-   reverts the whole batch, so a failed call is never paid. The executor writes one storage slot for the batch,
-   which commits to a [receipt](#receipts) per call.
+   checks the deadline and the calldata hash, calls the target with `gasLimit`, and measures the gas that the call
+   used. One failed call reverts the whole batch, so a failed call is never paid. The executor writes one storage
+   slot for the batch, which commits to a [receipt](#receipts) per call.
 4. **Claim.** A proof puts the request message in the Outbox. The relayer then calls `claim` on the vault with a
-   batch of requests. For each, the vault consumes the message, checks the receipt against a batch that the caller
-   executed, and checks that the batch ran by the deadline. It pays the relayer in one transfer. It adds each app's
-   change to the app's remainder, a balance that the vault keeps for the app.
+   batch of requests. For each, the vault consumes the message and checks the receipt against a batch that the caller
+   executed. It pays the relayer in one transfer. It adds each app's change to the app's remainder, a balance that
+   the vault keeps for the app.
 5. **Refund.** If nobody claims a request, anyone can call `refund` on the vault after its last deadline, the later
    of `deadline` and `latencyDeadline`, plus a claim window. The vault consumes the message and adds the unpaid part
    of the request's maximum cost to the app's remainder. The window must be long enough for a proof to cover the
@@ -96,7 +96,7 @@ A relayer with a prover node starts a partial epoch proof when the latency tips 
 ## Receipts
 
 A call can run before a proof puts its request message in the Outbox, so the vault pays the relayer later, against
-a receipt. A receipt binds the request id, the target, the calldata hash, `gasLimit` and the gas used.
+a receipt. A receipt binds the request id and the gas used.
 
 If the request's block is dropped or pruned, the request message never reaches the Outbox, and the relayer is paid
 only if the app sends the same request again. This risk is accepted. Once sequencers relay, the proposer and the

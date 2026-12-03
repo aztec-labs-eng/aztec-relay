@@ -471,19 +471,11 @@ export class Relayer {
       return true;
     }
 
-    const relayCall = {
-      requestId: id,
-      target: request.target,
-      prefix: params.calldata,
-      suffix,
-      gasLimit: request.gasLimit,
-      deadline: request.deadline,
-    };
     const call = {
       address: executor,
       abi: RelayExecutorAbi,
       functionName: 'executeBatch',
-      args: [[relayCall]],
+      args: [[{ request, prefix: params.calldata, suffix }]],
     } as const;
     const { result } = await l1.simulateContract({ ...call, ...sender, stateOverride });
     const gas = await l1.estimateContractGas({ ...call, ...sender });
@@ -539,8 +531,7 @@ export class Relayer {
           throw err;
         }
       }
-      const receipt =
-        mined?.status === 'success' ? this.#receiptWitness(executor, entry.id, entry.request, mined.logs) : undefined;
+      const receipt = mined?.status === 'success' ? this.#receiptWitness(executor, entry.id, mined.logs) : undefined;
       // A tx without a receipt past its deadline cannot land: the executor rejects the call. A node can serve a
       // receipt late, so an entry without one waits out the claim window, as an entry without a proof does.
       if (receipt) {
@@ -557,19 +548,14 @@ export class Relayer {
 
   // The target can emit logs that look like the executor's, and it can call the executor itself. Only the executor's
   // batch for this account is the receipt, and its root is the leaf of the one call.
-  #receiptWitness(
-    executor: Address,
-    id: Hex,
-    request: RelayRequest,
-    logs: TransactionReceipt['logs'],
-  ): ReceiptWitness | undefined {
+  #receiptWitness(executor: Address, id: Hex, logs: TransactionReceipt['logs']): ReceiptWitness | undefined {
     const own = logs.filter(log => isAddressEqual(log.address, executor));
     const root = parseEventLogs({ abi: RelayExecutorAbi, eventName: 'BatchExecuted', logs: own }).find(log =>
       isAddressEqual(log.args.relayer, this.config.submitter.address),
     )?.args.receiptsRoot;
     const gasUsed = parseEventLogs({ abi: RelayExecutorAbi, eventName: 'CallExecuted', logs: own })
       .map(log => log.args.gasUsed)
-      .find(used => receiptLeaf(id, request.target, request.calldataHash, request.gasLimit, used) === root);
+      .find(used => receiptLeaf(id, used) === root);
     if (root === undefined || gasUsed === undefined) {
       return undefined;
     }

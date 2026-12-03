@@ -24,6 +24,7 @@ outputs are required.
 
 - All dependencies: `./bootstrap.sh deps`.
 - L1 build: `./l1-contracts/bootstrap.sh build`.
+- L1 tests: `./l1-contracts/bootstrap.sh test`.
 - Noir build: `./noir-projects/bootstrap.sh [<package>...]`.
 - Noir tests: `./noir-projects/bootstrap.sh test`. It compiles the contracts and runs the TXE tests.
 - TypeScript build: `(cd yarn-project && yarn workspace <package-name> run build)`. `@aztec-relay/noir-contracts.js`

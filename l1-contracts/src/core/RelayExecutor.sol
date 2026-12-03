@@ -5,7 +5,7 @@ import {IRollup} from "@aztec/core/interfaces/IRollup.sol";
 import {EthPerFeeAssetE12} from "@aztec/core/libraries/compressed-data/fees/FeeConfig.sol";
 import {Hash} from "@aztec/core/libraries/crypto/Hash.sol";
 import {IRelayExecutor} from "@core/interfaces/IRelayExecutor.sol";
-import {RelayCall, RelayLib} from "@core/RelayLib.sol";
+import {RelayCall, RelayLib, RelayRequest} from "@core/RelayLib.sol";
 
 contract RelayExecutor is IRelayExecutor {
   uint256 internal constant CALL_GAS_BUFFER = 10_000;
@@ -28,19 +28,28 @@ contract RelayExecutor is IRelayExecutor {
     gasUsed = new uint256[](n);
     for (uint256 i = 0; i < n; i++) {
       RelayCall calldata c = _calls[i];
-      require(block.timestamp <= c.deadline, Expired(i));
+      RelayRequest calldata request = c.request;
+      require(block.timestamp <= request.deadline, Expired(i));
+      // The executor derives the id itself, so a receipt or `CallExecuted` of an id means that request's call ran.
+      require(Hash.sha256ToField(c.prefix) == request.calldataHash, CalldataMismatch(i));
+      bytes32 id = RelayLib.requestId(request);
       bytes memory data = bytes.concat(c.prefix, c.suffix);
-      require(gasleft() >= c.gasLimit * 64 / 63 + CALL_GAS_BUFFER, InsufficientGas(i));
+      address target = request.target;
+      uint256 gasLimit = request.gasLimit;
+      require(gasleft() >= gasLimit * 64 / 63 + CALL_GAS_BUFFER, InsufficientGas(i));
       uint256 before = gasleft();
-      (bool ok,) = c.target.call{gas: c.gasLimit}(data);
+      bool ok;
+      assembly ("memory-safe") {
+        ok := call(gasLimit, target, 0, add(data, 0x20), mload(data), 0, 0)
+      }
       uint256 left = gasleft();
       require(ok, CallFailed(i));
       gasUsed[i] = before > left ? before - left : 0;
-      leaves[i] = RelayLib.receiptLeaf(c.requestId, c.target, Hash.sha256ToField(c.prefix), c.gasLimit, gasUsed[i]);
-      emit CallExecuted(c.requestId, gasUsed[i]);
+      leaves[i] = RelayLib.receiptLeaf(id, gasUsed[i]);
+      emit CallExecuted(id, gasUsed[i]);
     }
     root = RelayLib.merkleRoot(leaves);
-    batch = RelayLib.packBatch(block.timestamp, block.basefee, EthPerFeeAssetE12.unwrap(ROLLUP.getEthPerFeeAsset()));
+    batch = RelayLib.packBatch(block.basefee, EthPerFeeAssetE12.unwrap(ROLLUP.getEthPerFeeAsset()));
     batches[RelayLib.batchKey(msg.sender, root)] = batch;
     emit BatchExecuted(msg.sender, root);
   }

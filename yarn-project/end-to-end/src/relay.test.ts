@@ -166,7 +166,19 @@ describe('relay', () => {
     }
     await retryUntil(async () => (await Promise.all(requests.map(isSwept))).every(Boolean), 'executed', 120, 0.5);
 
-    // A claim pays only for a receipt of the request's calldata hash, so the ledger and L1 hashed the same bytes.
+    const executed = await t.l1.getContractEvents({
+      address: t.executor,
+      abi: RelayExecutorAbi,
+      eventName: 'CallExecuted',
+      args: { requestId: sent.map(({ id }) => id) },
+      fromBlock: 0n,
+    });
+    const measuredGas = executed.map(({ args }) => args.gasUsed!).sort((a, b) => (a < b ? -1 : 1));
+    expect(measuredGas).toHaveLength(sent.length);
+    expect(measuredGas.at(-1)! - measuredGas[0]).toBeLessThan(1_000n);
+
+    // The executor runs only the calldata of the request's hash, and a claim pays only for the request's id, so the
+    // ledger and L1 hashed the same bytes.
     await t.prove(sent.at(-1)!.receipt);
     const claimed = () =>
       t.l1.getContractEvents({
@@ -501,26 +513,13 @@ describe('relay', () => {
         address: t.executor,
         abi: RelayExecutorAbi,
         functionName: 'executeBatch',
-        args: [
-          sent.map(({ id, request, params }) => ({
-            requestId: id,
-            target: request.target,
-            prefix: params.calldata,
-            suffix: '0x' as const,
-            gasLimit: request.gasLimit,
-            deadline: request.deadline,
-          })),
-        ],
+        args: [sent.map(({ request, params }) => ({ request, prefix: params.calldata, suffix: '0x' as const }))],
       }),
     );
     const gasUsed = parseEventLogs({ abi: RelayExecutorAbi, eventName: 'CallExecuted', logs: executed.logs }).map(
       log => log.args.gasUsed,
     );
-    const { root, paths } = receiptTree(
-      sent.map(({ id, request }, i) =>
-        receiptLeaf(id, request.target, request.calldataHash, request.gasLimit, gasUsed[i]),
-      ),
-    );
+    const { root, paths } = receiptTree(sent.map(({ id }, i) => receiptLeaf(id, gasUsed[i])));
     await t.prove(sent[1].receipt);
     const claim = async (i: number) =>
       ({

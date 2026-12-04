@@ -28,6 +28,7 @@ import {
   encodeFunctionData,
   keccak256,
   parseEventLogs,
+  parseTransaction,
   slice,
   toHex,
 } from 'viem';
@@ -241,6 +242,46 @@ describe('relay', () => {
 
     await t.prove(sent.receipt);
     await retryUntil(async () => (await t.aztecBalance(t.relayerAddress)) > relayerBalance, 'claimed', 60, 0.5);
+  });
+
+  it('a request whose transaction died goes out last', async () => {
+    const dying = await t.requestRelay(await sweepParams());
+    const other = await t.requestRelay(await sweepParams());
+    let deadNonce: number | undefined;
+    let dyingSends = 0;
+    let droppedBehindDead = 0;
+    const endpoint = custom({
+      request: async ({ method, params }: { method: string; params: [Hex] }) => {
+        const nonce = parseTransaction(params[0]).nonce!;
+        if (params[0].includes(dying.params.calldata.slice(2))) {
+          dyingSends++;
+          deadNonce = nonce;
+        } else if (deadNonce !== undefined && nonce > deadNonce) {
+          droppedBehindDead++;
+        } else {
+          deadNonce = undefined;
+          return await t.l1.transport.request({ method, params });
+        }
+        return keccak256(params[0]);
+      },
+    });
+    relayer = t.startRelayer({
+      submitter: new FlashbotsSubmitter(t.relayerL1, t.relayerAccount, 10, endpoint, L1_POLLING_INTERVAL_MS),
+    });
+    await retryUntil(() => Promise.resolve(droppedBehindDead === 1), 'both transactions sent', 60, 0.5);
+
+    await t.prove(other.receipt);
+    await retryUntil(
+      async () => {
+        await t.mineL1Block();
+        return await isSwept(other.params);
+      },
+      'other request executed',
+      60,
+      0.5,
+    );
+    await retryUntil(() => Promise.resolve(dyingSends >= 2), 'dying request sent again', 60, 0.5);
+    expect(droppedBehindDead).toEqual(1);
   });
 
   it('restart', async () => {

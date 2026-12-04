@@ -77,7 +77,8 @@ interface TrackedRequest {
   blockNumber: number;
   leaf: Fr;
   dueAt: number;
-  failures: number;
+  failedTries: number;
+  failedTxs: number;
 }
 
 // A request that the relayer signed an `executeBatch` for and has not claimed.
@@ -91,6 +92,11 @@ interface SendHandlers {
   onSigned?: (hash: Hex) => void;
   onSuccess: () => void;
   onFailure?: () => void;
+}
+
+interface InFlightTx {
+  request?: TrackedRequest;
+  outcome: Promise<'reverted' | 'died' | undefined>;
 }
 
 interface Quote {
@@ -139,7 +145,7 @@ export class Relayer {
   private proofJob?: string;
   private proofStartedAt?: bigint;
   private readonly loop: RunningPromise;
-  private readonly inFlight: Promise<void>[] = [];
+  private readonly inFlight: InFlightTx[] = [];
   private scanned?: L2BlockId;
   private provenBlockNumber?: number;
   private l1Context?: {
@@ -184,8 +190,19 @@ export class Relayer {
       await this.#execute();
     } finally {
       // The poll ends when each of its txs is in a block or dead, so the next poll starts from the nonce of the chain.
-      await Promise.all(this.inFlight.splice(0));
+      await this.#endPoll();
     }
+  }
+
+  async #endPoll(): Promise<void> {
+    const sent = this.inFlight.splice(0);
+    const outcomes = await Promise.all(sent.map(({ outcome }) => outcome));
+    const firstDied = outcomes.indexOf('died');
+    sent.forEach(({ request }, i) => {
+      if (request && (outcomes[i] === 'reverted' || i === firstDied)) {
+        request.dueAt = Date.now() + backoffMs(++request.failedTxs);
+      }
+    });
   }
 
   async #context() {
@@ -222,7 +239,7 @@ export class Relayer {
       const now = Date.now();
       for (const tracked of this.pending.values()) {
         tracked.dueAt = now;
-        tracked.failures = 0;
+        tracked.failedTries = 0;
       }
     }
     // Older requests are skipped at startup: the node drops the payload of a tx once the tx is finalized.
@@ -295,7 +312,8 @@ export class Relayer {
         blockNumber: effect.l2BlockNumber,
         leaf,
         dueAt: Date.now(),
-        failures: 0,
+        failedTries: 0,
+        failedTxs: 0,
       };
       if (prover && request.latencyTip > 0n) {
         this.latencyTips.set(id, tracked);
@@ -386,7 +404,7 @@ export class Relayer {
     const [{ number, timestamp }, quote] = await Promise.all([l1.getBlock(), this.#quote()]);
     const fromBlock = number > L1_BLOCKS_PER_DAY ? number - L1_BLOCKS_PER_DAY : 0n;
     const now = Date.now();
-    for (const tracked of [...this.pending.values()]) {
+    for (const tracked of [...this.pending.values()].sort((a, b) => a.failedTxs - b.failedTxs)) {
       const { id, request } = tracked;
       if (request.deadline < timestamp) {
         this.pending.delete(id);
@@ -425,13 +443,8 @@ export class Relayer {
           continue;
         }
       }
-      this.#backOff(tracked);
+      tracked.dueAt = Date.now() + backoffMs(++tracked.failedTries);
     }
-  }
-
-  #backOff(tracked: TrackedRequest): void {
-    tracked.failures++;
-    tracked.dueAt = Date.now() + Math.min(RETRY_BACKOFF_MS * 2 ** (tracked.failures - 1), MAX_RETRY_BACKOFF_MS);
   }
 
   async #executeOne(tracked: TrackedRequest, quote: Quote): Promise<boolean> {
@@ -480,6 +493,7 @@ export class Relayer {
             this.log.info(`Executed and claimed relay request ${id} for ${payment} AZTEC wei`);
           },
         },
+        tracked,
       );
       return true;
     }
@@ -517,6 +531,7 @@ export class Relayer {
           },
           onFailure: forget,
         },
+        tracked,
       );
     } catch (err) {
       // The tx did not go out.
@@ -792,21 +807,28 @@ export class Relayer {
 
   // Sends the tx and returns, so the next tx of the poll can go out. `onSuccess` runs when the tx is in a block, and
   // `onFailure` when it reverts or dies. A tx without a known outcome runs neither.
-  async #send(tx: L1Tx, { onSigned, onSuccess, onFailure }: SendHandlers): Promise<void> {
+  async #send(tx: L1Tx, { onSigned, onSuccess, onFailure }: SendHandlers, request?: TrackedRequest): Promise<void> {
     const { hash, receipt } = await this.config.submitter.send(tx, onSigned);
-    this.inFlight.push(
-      receipt
-        .then(mined => {
-          if (mined?.status === 'success') {
-            onSuccess();
-          } else {
-            this.log.warn(`L1 transaction ${hash} ${mined ? 'reverted' : 'can no longer land'}`);
-            onFailure?.();
-          }
-        })
-        .catch(err => this.log.warn(`L1 transaction ${hash} has no outcome: ${String(err)}`)),
-    );
+    const outcome = receipt
+      .then(mined => {
+        if (mined?.status === 'success') {
+          onSuccess();
+          return undefined;
+        }
+        this.log.warn(`L1 transaction ${hash} ${mined ? 'reverted' : 'can no longer land'}`);
+        onFailure?.();
+        return mined ? ('reverted' as const) : ('died' as const);
+      })
+      .catch(err => {
+        this.log.warn(`L1 transaction ${hash} has no outcome: ${String(err)}`);
+        return undefined;
+      });
+    this.inFlight.push({ request, outcome });
   }
+}
+
+function backoffMs(failures: number): number {
+  return Math.min(RETRY_BACKOFF_MS * 2 ** (failures - 1), MAX_RETRY_BACKOFF_MS);
 }
 
 function isRevert(err: unknown): boolean {

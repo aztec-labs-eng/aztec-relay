@@ -1,0 +1,9 @@
+aztecNodeUrl: "http://testnet-rpc-aztec-node.testnet.svc.cluster.local:8080"
+
+prover:
+  adminUrl: "http://testnet-prover-node-admin.testnet.svc.cluster.local:8880"
+  provingCostPerCheckpoint: "0"
+  provingSeconds: "1800"
+
+nodeSelector:
+  node-type: network

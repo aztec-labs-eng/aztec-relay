@@ -1,0 +1,101 @@
+{{- include "aztec-relayer.validate" . }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "aztec-relayer.fullname" . }}
+  labels:
+    {{- include "aztec-relayer.labels" . | nindent 4 }}
+spec:
+  serviceName: {{ include "aztec-relayer.fullname" . }}
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "aztec-relayer.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "aztec-relayer.selectorLabels" . | nindent 8 }}
+      annotations:
+        checksum/secret: {{ include (print $.Template.BasePath "/secret.yaml") . | sha256sum }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      {{- with .Values.podSecurityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: relayer
+          image: {{ .Values.image | quote }}
+          imagePullPolicy: {{ .Values.imagePullPolicy }}
+          env:
+            - name: LOG_LEVEL
+              value: {{ .Values.logLevel | quote }}
+            - name: L1_RPC_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "aztec-relayer.fullname" . }}
+                  key: L1_RPC_URL
+            {{- if .Values.web3signerUrl }}
+            - name: WEB3_SIGNER_URL
+              value: {{ .Values.web3signerUrl | quote }}
+            {{- if .Values.addressConfigMap.name }}
+            - name: RELAYER_ADDRESS
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ .Values.addressConfigMap.name }}
+                  key: {{ .Values.addressConfigMap.key }}
+            {{- else }}
+            - name: RELAYER_ADDRESS
+              value: {{ .Values.relayerAddress | quote }}
+            {{- end }}
+            {{- else }}
+            - name: RELAYER_PRIVATE_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "aztec-relayer.fullname" . }}
+                  key: RELAYER_PRIVATE_KEY
+            {{- end }}
+            - name: AZTEC_NODE_URL
+              value: {{ .Values.aztecNodeUrl | quote }}
+            - name: RELAY_LEDGER
+              value: {{ .Values.relayLedger | quote }}
+            - name: RELAY_VAULT
+              value: {{ .Values.relayVault | quote }}
+            - name: RELAYER_STATE_PATH
+              value: {{ include "aztec-relayer.statePath" . | quote }}
+            {{- if .Values.prover.adminUrl }}
+            - name: PROVER_NODE_ADMIN_URL
+              value: {{ .Values.prover.adminUrl | quote }}
+            - name: PROVING_COST_PER_CHECKPOINT
+              value: {{ .Values.prover.provingCostPerCheckpoint | quote }}
+            - name: PROVING_SECONDS
+              value: {{ .Values.prover.provingSeconds | quote }}
+            {{- end }}
+            {{- range $key, $value := .Values.env }}
+            - name: {{ $key }}
+              value: {{ $value | quote }}
+            {{- end }}
+          volumeMounts:
+            - name: data
+              mountPath: /data
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+        labels:
+          {{- include "aztec-relayer.selectorLabels" . | nindent 10 }}
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        {{- if .Values.persistence.storageClass }}
+        storageClassName: {{ .Values.persistence.storageClass | quote }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.persistence.size }}

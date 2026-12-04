@@ -1,0 +1,14 @@
+image: "alexghr/aztec-relayer:b401dd7"
+
+aztecNodeUrl: "http://testnet-rpc-aztec-node.testnet.svc.cluster.local:8080"
+
+relayLedger: "0x18aca66bb33ee084ed2c272a67a4536554c5219f5bc2282b5d4fd7bb3d4b66a2"
+relayVault: "0x791BDc6Ea3459Ef41Ba431ee667441C4CbA1b942"
+
+prover:
+  adminUrl: "http://testnet-prover-node-admin.testnet.svc.cluster.local:8880"
+  provingCostPerCheckpoint: "0"
+  provingSeconds: "1800"
+
+nodeSelector:
+  node-type: network

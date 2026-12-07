@@ -8,6 +8,7 @@ unconstrained fn deadline_beyond_a_day() {
     let ledger = env.deploy("RelayLedger").without_initializer();
     let params = RelayParams {
         target: EthAddress::zero(),
+        selector: 0,
         calldata_hash: 0,
         calldata_len: 0,
         precondition_message: Option::none(),

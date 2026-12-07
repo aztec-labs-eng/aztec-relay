@@ -1,4 +1,4 @@
-mod relay;
+pub mod relay;
 mod test;
 
 use aztec::macros::aztec;
@@ -40,7 +40,7 @@ pub contract RelayLedger {
     // cost, and returns the request id. There is one function per calldata size, and a request uses the smallest that
     // holds its calldata. `SPEC.md` describes the request fields. The other arguments:
     // - `calldata`: the calldata in chunks of 31 bytes, `params.calldata_len` bytes in total. The ledger does not check
-    //   it against `params.calldata_hash`. A relayer does.
+    //   it against `params.selector` or `params.calldata_hash`. A relayer does.
     // - `params.precondition_message`: an L2-to-L1 message that the call consumes.
     // - `params.precondition_message_tx`: the L2 tx that sent that message. None means this tx.
     #[external("private")]
@@ -109,6 +109,7 @@ pub contract RelayLedger {
         let request = RelayRequest {
             app: context.maybe_msg_sender().unwrap(),
             target: params.target,
+            selector: params.selector,
             calldata_hash: params.calldata_hash,
             gas_limit: params.gas_limit,
             max_aztec_per_gas: params.max_aztec_per_gas,

@@ -14,6 +14,7 @@ import {Math} from "@oz/utils/math/Math.sol";
 struct RelayRequest {
   bytes32 app;
   address target;
+  uint32 selector;
   bytes32 calldataHash;
   uint64 gasLimit;
   uint128 maxAztecPerGas;

@@ -32,6 +32,7 @@ export function loadExecuted(path: string): ExecutedRecord[] {
     request: {
       app: request.app as Hex,
       target: request.target as Address,
+      selector: Number(request.selector),
       calldataHash: request.calldataHash as Hex,
       gasLimit: BigInt(request.gasLimit),
       maxAztecPerGas: BigInt(request.maxAztecPerGas),

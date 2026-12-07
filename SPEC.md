@@ -20,6 +20,7 @@ A request names one L1 call and caps what the app pays for it.
 | --- | --- |
 | `app` | The L2 contract that pays. The ledger sets it to its caller. |
 | `target` | The L1 contract to call. |
+| `selector` | The first four bytes of the calldata: the function of `target` to call. An app that allows only some L1 functions checks `target` and `selector`, and does not hash the calldata. |
 | `calldataHash` | The `sha256ToField` hash of the calldata that the app fixes. A relayer can append to that calldata. |
 | `gasLimit` | The gas limit of the call. |
 | `maxAztecPerGas` | The most AZTEC that the app pays per unit of gas. |
@@ -56,12 +57,12 @@ is not in the figure. The dashed edge is the payment to the relayer.
    debits the app by the most that the request can cost, and sends the request id to the vault as the request
    message. It emits only a marker event. The fields and the calldata travel in the L2 tx, as arguments that the
    ledger's public call never reads. They never reach blobs, so they cost no DA gas. A relayer fetches them from a
-   node before the tx is finalized. The app computes `calldataHash` off-chain, and the ledger does not check it
-   against the calldata. The relayer recomputes it and skips a request whose calldata does not match.
+   node before the tx is finalized. The app passes `selector` and `calldataHash`, and the ledger checks neither
+   against the calldata. The relayer recomputes both and skips a request whose calldata does not match.
 3. **Execute.** A relayer calls `executeBatch` on the executor with one or more requests. For each, the executor
-   checks the deadline and the calldata hash, calls the target with `gasLimit`, and measures the gas that the call
-   used. One failed call reverts the whole batch, so a failed call is never paid. The executor writes one storage
-   slot for the batch, which commits to a [receipt](#receipts) per call.
+   checks the deadline, the calldata hash and the selector, calls the target with `gasLimit`, and measures the gas
+   that the call used. One failed call reverts the whole batch, so a failed call is never paid. The executor writes
+   one storage slot for the batch, which commits to a [receipt](#receipts) per call.
 4. **Claim.** A proof puts the request message in the Outbox. The relayer then calls `claim` on the vault with a
    batch of requests. For each, the vault consumes the message and checks the receipt against a batch that the caller
    executed. It pays the relayer in one transfer. It adds each app's change to the app's remainder, a balance that

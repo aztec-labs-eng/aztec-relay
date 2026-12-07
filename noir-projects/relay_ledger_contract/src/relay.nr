@@ -8,6 +8,7 @@ use aztec::protocol::{
 #[derive(Deserialize, Serialize)]
 pub struct RelayParams {
     pub target: EthAddress,
+    pub selector: u32,
     pub calldata_hash: Field,
     pub calldata_len: u32,
     pub precondition_message: Option<Field>,
@@ -27,6 +28,7 @@ pub struct RelayParams {
 pub struct RelayRequest {
     pub app: AztecAddress,
     pub target: EthAddress,
+    pub selector: u32,
     pub calldata_hash: Field,
     pub gas_limit: u64,
     pub max_aztec_per_gas: u128,

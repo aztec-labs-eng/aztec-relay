@@ -17,7 +17,8 @@ contract RelayExecutorTest is Test {
   function setUp() public {
     executor = new RelayExecutor(IRollup(address(0)));
     RelayCall storage c = calls.push();
-    c.prefix = hex"01";
+    c.prefix = hex"01020304";
+    c.request.selector = 0x01020304;
     c.request.calldataHash = Hash.sha256ToField(c.prefix);
     c.request.deadline = DEADLINE;
     vm.warp(DEADLINE);
@@ -26,6 +27,20 @@ contract RelayExecutorTest is Test {
   function test_revertsOnMismatchedCalldata() public {
     calls[0].prefix = hex"02";
     vm.expectRevert(abi.encodeWithSelector(IRelayExecutor.CalldataMismatch.selector, 0));
+    executor.executeBatch(calls);
+  }
+
+  function test_revertsOnMismatchedSelector() public {
+    calls[0].request.selector = 0x01020305;
+    vm.expectRevert(abi.encodeWithSelector(IRelayExecutor.SelectorMismatch.selector, 0));
+    executor.executeBatch(calls);
+  }
+
+  function test_revertsOnPrefixShorterThanSelector() public {
+    calls[0].prefix = hex"0102";
+    calls[0].request.selector = 0x01020000;
+    calls[0].request.calldataHash = Hash.sha256ToField(calls[0].prefix);
+    vm.expectRevert(abi.encodeWithSelector(IRelayExecutor.SelectorMismatch.selector, 0));
     executor.executeBatch(calls);
   }
 

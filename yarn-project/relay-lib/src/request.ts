@@ -1,10 +1,11 @@
 import { sha256ToField as sha256ToFr } from '@aztec-labs/foundation/crypto/sha256';
 
-import { type Address, type Hex, encodeAbiParameters, hexToBytes } from 'viem';
+import { type Address, type Hex, encodeAbiParameters, hexToBytes, hexToNumber, slice } from 'viem';
 
 export interface RelayRequest {
   app: Hex;
   target: Address;
+  selector: number;
   calldataHash: Hex;
   gasLimit: bigint;
   maxAztecPerGas: bigint;
@@ -25,12 +26,17 @@ export function computeCalldataHash(calldata: Hex): Hex {
   return sha256ToField(calldata);
 }
 
+export function computeSelector(calldata: Hex): number {
+  return hexToNumber(slice(calldata, 0, 4, { strict: true }));
+}
+
 export function computeRequestId(request: RelayRequest): Hex {
   return sha256ToField(
     encodeAbiParameters(
       [
         { type: 'bytes32' },
         { type: 'address' },
+        { type: 'uint32' },
         { type: 'bytes32' },
         { type: 'uint64' },
         { type: 'uint128' },
@@ -43,6 +49,7 @@ export function computeRequestId(request: RelayRequest): Hex {
       [
         request.app,
         request.target,
+        request.selector,
         request.calldataHash,
         request.gasLimit,
         request.maxAztecPerGas,

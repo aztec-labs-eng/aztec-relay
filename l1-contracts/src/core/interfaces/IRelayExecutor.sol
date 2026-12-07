@@ -11,6 +11,7 @@ interface IRelayExecutor {
   error EmptyBatch();
   error Expired(uint256 index);
   error CalldataMismatch(uint256 index);
+  error SelectorMismatch(uint256 index);
   error InsufficientGas(uint256 index);
   error CallFailed(uint256 index);
 

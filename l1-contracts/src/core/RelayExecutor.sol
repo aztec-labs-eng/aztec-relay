@@ -32,6 +32,7 @@ contract RelayExecutor is IRelayExecutor {
       require(block.timestamp <= request.deadline, Expired(i));
       // The executor derives the id itself, so a receipt or `CallExecuted` of an id means that request's call ran.
       require(Hash.sha256ToField(c.prefix) == request.calldataHash, CalldataMismatch(i));
+      require(c.prefix.length >= 4 && bytes4(c.prefix) == bytes4(request.selector), SelectorMismatch(i));
       bytes32 id = RelayLib.requestId(request);
       bytes memory data = bytes.concat(c.prefix, c.suffix);
       address target = request.target;

@@ -7,10 +7,10 @@ import { type Tx, TxHash } from '@aztec-labs/stdlib/tx';
 import { type Address, type Hex, bytesToHex, hexToBytes } from 'viem';
 
 import { RELAY_CALLDATA_SIZES, type RelayCalldataSize, packCalldata, unpackCalldata } from './calldata.js';
-import { type RelayRequest, computeCalldataHash } from './request.js';
+import { type RelayRequest, computeCalldataHash, computeSelector } from './request.js';
 
 const DEBIT_FIELDS = 2;
-const RELAY_PAYLOAD_FIELDS = 14;
+const RELAY_PAYLOAD_FIELDS = 15;
 
 export interface RelayRequestParams {
   target: Address;
@@ -35,6 +35,7 @@ export function toRelayRequest(app: AztecAddress, params: RelayRequestParams): R
   return {
     app: app.toString(),
     target: params.target,
+    selector: computeSelector(params.calldata),
     calldataHash: computeCalldataHash(params.calldata),
     gasLimit: params.gasLimit,
     maxAztecPerGas: params.maxAztecPerGas,
@@ -57,6 +58,7 @@ export function toRequestRelayCall(params: RelayRequestParams) {
       /* eslint-disable camelcase */
       {
         target: EthAddress.fromString(params.target),
+        selector: computeSelector(params.calldata),
         calldata_hash: Fr.fromHexString(computeCalldataHash(params.calldata)),
         calldata_len: calldata.length,
         precondition_message:
@@ -101,6 +103,7 @@ export function decodeRelayRequests(tx: Tx, ledger: AztecAddress, debitSelector:
       const app = AztecAddress.fromFieldUnsafe(reader.readField());
       reader.skip(1);
       const target = EthAddress.fromField(reader.readField()).toString();
+      const selector = reader.readU32();
       const calldataHash = reader.readField().toString();
       const calldataLen = reader.readU32();
       const preconditionMessage = readOption(reader, message => message.toString());
@@ -113,8 +116,8 @@ export function decodeRelayRequests(tx: Tx, ledger: AztecAddress, debitSelector:
       const latencyDeadline = reader.readField().toBigInt();
       const salt = reader.readField().toString();
       const calldata = bytesToHex(unpackCalldata(reader.readFieldArray(size), calldataLen));
-      // The ledger takes the calldata hash from the app and does not check it.
-      if (computeCalldataHash(calldata) !== calldataHash) {
+      // The ledger takes the selector and the calldata hash from the app and does not check them.
+      if (computeSelector(calldata) !== selector || computeCalldataHash(calldata) !== calldataHash) {
         continue;
       }
       requests.push({

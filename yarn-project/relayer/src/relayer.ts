@@ -16,6 +16,7 @@ import { ProofTimestamperAbi, RelayExecutorAbi, RelayVaultAbi } from '@aztec-rel
 import { RelayLedgerContract } from '@aztec-relay/noir-contracts.js/RelayLedger';
 import {
   type MessageDomain,
+  type OutboxWitness,
   type ReceiptWitness,
   type RelayRequest,
   type RelayRequestParams,
@@ -24,10 +25,10 @@ import {
   feeAssetToEth,
   gasPayment,
   lastDeadline,
-  outboxSuffix,
   receiptLeaf,
   requestMessageLeaf,
   toOutboxWitness,
+  toRelayCall,
   toRelayRequest,
 } from '@aztec-relay/relay-lib';
 
@@ -453,7 +454,7 @@ export class Relayer {
     const { id, request, params } = tracked;
 
     const requestWitness = await node.getL2ToL1MembershipWitness(tracked.txHash, tracked.leaf);
-    let suffix: Hex = '0x';
+    let preconditionWitness: OutboxWitness | undefined;
     if (params.preconditionMessage !== undefined) {
       // The call consumes a precondition message, so it waits for the proof of the tx that sent the message.
       // Without a `preconditionMessageTx`, that is the request's own tx.
@@ -464,7 +465,7 @@ export class Relayer {
       if (!witness) {
         return false;
       }
-      suffix = outboxSuffix(params.calldata, toOutboxWitness(witness));
+      preconditionWitness = toOutboxWitness(witness);
     }
     // A simulation without fees runs with a base fee of zero on some nodes, and then prices the gas at zero.
     // The simulation runs at the gas cap. A node's default is above it, and there the executor would measure less
@@ -473,7 +474,10 @@ export class Relayer {
     const stateOverride = [{ address: submitter.address, balance: SIMULATED_SENDER_BALANCE }];
 
     if (requestWitness) {
-      const execution = { request, prefix: params.calldata, suffix, outbox: toOutboxWitness(requestWitness) };
+      const execution = {
+        ...toRelayCall(request, params.args, preconditionWitness),
+        outbox: toOutboxWitness(requestWitness),
+      };
       const call = {
         address: vault,
         abi: RelayVaultAbi,
@@ -502,7 +506,7 @@ export class Relayer {
       address: executor,
       abi: RelayExecutorAbi,
       functionName: 'executeBatch',
-      args: [[{ request, prefix: params.calldata, suffix }]],
+      args: [[toRelayCall(request, params.args, preconditionWitness)]],
     } as const;
     const { result } = await l1.simulateContract({ ...call, ...sender, stateOverride });
     const gas = await l1.estimateContractGas({ ...call, ...sender });

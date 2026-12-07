@@ -31,10 +31,13 @@ contract RelayExecutor is IRelayExecutor {
       RelayRequest calldata request = c.request;
       require(block.timestamp <= request.deadline, Expired(i));
       // The executor derives the id itself, so a receipt or `CallExecuted` of an id means that request's call ran.
-      require(Hash.sha256ToField(c.prefix) == request.calldataHash, CalldataMismatch(i));
-      require(c.prefix.length >= 4 && bytes4(c.prefix) == bytes4(request.selector), SelectorMismatch(i));
+      require(Hash.sha256ToField(c.args) == request.argsHash, ArgsMismatch(i));
       bytes32 id = RelayLib.requestId(request);
-      bytes memory data = bytes.concat(c.prefix, c.suffix);
+      bytes memory data = bytes.concat(bytes4(request.selector), c.args);
+      if (request.hasPrecondition) {
+        // The request is preconditioned, so we append the precondition message Outbox witness.
+        data = bytes.concat(data, RelayLib.witnessArgs(c.args.length, c.preconditionWitness));
+      }
       address target = request.target;
       uint256 gasLimit = request.gasLimit;
       require(gasleft() >= gasLimit * 64 / 63 + CALL_GAS_BUFFER, InsufficientGas(i));

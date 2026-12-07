@@ -1,12 +1,15 @@
 import { sha256ToField as sha256ToFr } from '@aztec-labs/foundation/crypto/sha256';
 
-import { type Address, type Hex, encodeAbiParameters, hexToBytes, hexToNumber, slice } from 'viem';
+import { type Address, type Hex, bytesToHex, encodeAbiParameters, hexToBytes, hexToNumber, slice } from 'viem';
+
+import type { OutboxWitness } from './outbox.js';
 
 export interface RelayRequest {
   app: Hex;
   target: Address;
   selector: number;
-  calldataHash: Hex;
+  argsHash: Hex;
+  hasPrecondition: boolean;
   gasLimit: bigint;
   maxAztecPerGas: bigint;
   relayTip: bigint;
@@ -22,12 +25,21 @@ function sha256ToField(data: Hex): Hex {
   return sha256ToFr([Buffer.from(hexToBytes(data))]).toString();
 }
 
-export function computeCalldataHash(calldata: Hex): Hex {
-  return sha256ToField(calldata);
+export function computeArgsHash(args: Hex): Hex {
+  return sha256ToField(args);
 }
 
-export function computeSelector(calldata: Hex): number {
-  return hexToNumber(slice(calldata, 0, 4, { strict: true }));
+export function splitCalldata(calldata: Hex): { selector: number; args: Hex } {
+  const selector = hexToNumber(slice(calldata, 0, 4, { strict: true }));
+  return { selector, args: bytesToHex(hexToBytes(calldata).subarray(4)) };
+}
+
+export function toRelayCall(request: RelayRequest, args: Hex, preconditionWitness?: OutboxWitness) {
+  return {
+    request,
+    args,
+    preconditionWitness: preconditionWitness ?? { epoch: 0n, numCheckpointsInEpoch: 0n, leafIndex: 0n, path: [] },
+  };
 }
 
 export function computeRequestId(request: RelayRequest): Hex {
@@ -38,6 +50,7 @@ export function computeRequestId(request: RelayRequest): Hex {
         { type: 'address' },
         { type: 'uint32' },
         { type: 'bytes32' },
+        { type: 'bool' },
         { type: 'uint64' },
         { type: 'uint128' },
         { type: 'uint128' },
@@ -50,7 +63,8 @@ export function computeRequestId(request: RelayRequest): Hex {
         request.app,
         request.target,
         request.selector,
-        request.calldataHash,
+        request.argsHash,
+        request.hasPrecondition,
         request.gasLimit,
         request.maxAztecPerGas,
         request.relayTip,

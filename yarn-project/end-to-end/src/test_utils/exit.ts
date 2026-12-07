@@ -7,7 +7,7 @@ import { deployL1Contract } from '@aztec-labs/ethereum/deploy-l1-contract';
 import { sha256ToField } from '@aztec-labs/foundation/crypto/sha256';
 import { computeL2ToL1MessageHash } from '@aztec-labs/stdlib/hash';
 
-import type { RelayRequestParams } from '@aztec-relay/relay-lib';
+import { type RelayRequestParams, splitCalldata } from '@aztec-relay/relay-lib';
 
 import { encodeFunctionData, slice, toFunctionSelector } from 'viem';
 
@@ -50,8 +50,8 @@ export async function prepareExit(t: RelaySetup) {
       args: [recipient.toString()],
     });
 
-  // The request carries the calldata of `withdraw` up to the Outbox witness, and names the exit's message as its
-  // precondition message.
+  // The request carries the selector and arguments of `withdraw` before the Outbox witness, and names the exit's
+  // message as its precondition message.
   const nonce = Fr.random();
   const authwit = await wallet.createAuthWit(t.app, {
     caller: bridge.address,
@@ -76,7 +76,7 @@ export async function prepareExit(t: RelaySetup) {
   });
   const params: RelayRequestParams = {
     target: portal,
-    calldata: slice(withdraw, 0, 4 + 3 * 32),
+    ...splitCalldata(slice(withdraw, 0, 4 + 3 * 32)),
     preconditionMessage: exitLeaf.toString(),
     gasLimit: EXIT_GAS_LIMIT,
     maxAztecPerGas: 2n * (await t.aztecPerGas()),

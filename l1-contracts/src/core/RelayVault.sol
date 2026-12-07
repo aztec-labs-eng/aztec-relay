@@ -89,7 +89,7 @@ contract RelayVault is IRelayVault {
       Execution calldata execution = _executions[i];
       ids[i] = RelayLib.requestId(execution.request);
       _consumeOnce(ids[i], execution.request, execution.outbox, Payout.Relay);
-      calls[i] = RelayCall(execution.request, execution.prefix, execution.suffix);
+      calls[i] = RelayCall(execution.request, execution.args, execution.preconditionWitness);
     }
 
     (, uint256[] memory gasUsed, uint256 batch) = EXECUTOR.executeBatch(calls);

@@ -4,7 +4,7 @@ import type { RelayRequest } from '@aztec-relay/relay-lib';
 
 import { closeSync, fsyncSync, openSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
-import type { Address, Hex } from 'viem';
+import type { Hex } from 'viem';
 
 export interface ExecutedRecord {
   request: RelayRequest;
@@ -13,7 +13,7 @@ export interface ExecutedRecord {
 }
 
 interface StoredRecord {
-  request: Record<keyof RelayRequest, string>;
+  request: { [K in keyof RelayRequest]: RelayRequest[K] extends bigint ? string : RelayRequest[K] };
   l2TxHash: string;
   l1TxHash: Hex;
 }
@@ -30,17 +30,18 @@ export function loadExecuted(path: string): ExecutedRecord[] {
   }
   return (JSON.parse(json) as StoredRecord[]).map(({ request, l2TxHash, l1TxHash }) => ({
     request: {
-      app: request.app as Hex,
-      target: request.target as Address,
-      selector: Number(request.selector),
-      calldataHash: request.calldataHash as Hex,
+      app: request.app,
+      target: request.target,
+      selector: request.selector,
+      argsHash: request.argsHash,
+      hasPrecondition: request.hasPrecondition,
       gasLimit: BigInt(request.gasLimit),
       maxAztecPerGas: BigInt(request.maxAztecPerGas),
       relayTip: BigInt(request.relayTip),
       deadline: BigInt(request.deadline),
       latencyTip: BigInt(request.latencyTip),
       latencyDeadline: BigInt(request.latencyDeadline),
-      salt: request.salt as Hex,
+      salt: request.salt,
     },
     l2TxHash: TxHash.fromString(l2TxHash),
     l1TxHash,

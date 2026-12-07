@@ -9,8 +9,8 @@ unconstrained fn deadline_beyond_a_day() {
     let params = RelayParams {
         target: EthAddress::zero(),
         selector: 0,
-        calldata_hash: 0,
-        calldata_len: 0,
+        args_hash: 0,
+        args_len: 0,
         precondition_message: Option::none(),
         precondition_message_tx: Option::none(),
         gas_limit: 0,

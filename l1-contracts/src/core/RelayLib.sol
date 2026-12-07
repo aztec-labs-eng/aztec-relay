@@ -54,10 +54,7 @@ struct Claim {
 }
 
 struct Execution {
-  RelayRequest request;
-  bytes args;
-  // Zeroed out when the request has no precondition message.
-  OutboxWitness preconditionWitness;
+  RelayCall call;
   OutboxWitness outbox;
 }
 

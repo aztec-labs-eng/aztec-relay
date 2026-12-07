@@ -475,7 +475,7 @@ export class Relayer {
 
     if (requestWitness) {
       const execution = {
-        ...toRelayCall(request, params.args, preconditionWitness),
+        call: toRelayCall(request, params.args, preconditionWitness),
         outbox: toOutboxWitness(requestWitness),
       };
       const call = {

@@ -458,7 +458,7 @@ describe('relay', () => {
       address: t.vault,
       abi: [...RelayVaultAbi, ...OutboxAbi],
       functionName: 'executeAndClaim',
-      args: [[{ ...toRelayCall(request, params.args), outbox: await t.outboxWitness(receipt.txHash, id) }]],
+      args: [[{ call: toRelayCall(request, params.args), outbox: await t.outboxWitness(receipt.txHash, id) }]],
     }) as const;
 
   it('latency tip refund', async () => {

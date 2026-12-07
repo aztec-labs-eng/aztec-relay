@@ -21,7 +21,7 @@ A request names one L1 call and caps what the app pays for it.
 | `app` | The L2 contract that pays. The ledger sets it to its caller. |
 | `target` | The L1 contract to call. |
 | `selector` | The function of `target` to call. An app that allows only some L1 functions checks `target` and `selector`. |
-| `argsHash` | The `sha256ToField` hash of the arguments after the selector. |
+| `argsHash` | The `sha256ToField` hash of the arguments that the app fixes, after the selector. |
 | `hasPrecondition` | Whether the call consumes a [precondition message](#preconditions). |
 | `gasLimit` | The gas limit of the call. |
 | `maxAztecPerGas` | The most AZTEC that the app pays per unit of gas. |
@@ -61,9 +61,9 @@ is not in the figure. The dashed edge is the payment to the relayer.
    node before the tx is finalized. The ledger does not check `argsHash` against the arguments. The relayer does,
    and skips a request that does not match.
 3. **Execute.** A relayer calls `executeBatch` on the executor with one or more requests. For each, the executor
-   checks the deadline and `argsHash`, calls the target with `gasLimit`, and measures the gas that the call used. One
-   failed call reverts the whole batch, so a failed call is never paid. The executor writes one storage slot for the
-   batch, which commits to a [receipt](#receipts) per call.
+   checks the deadline and `argsHash`, calls `selector` on the target with the arguments and `gasLimit`, and measures
+   the gas that the call used. One failed call reverts the whole batch, so a failed call is never paid. The executor
+   writes one storage slot for the batch, which commits to a [receipt](#receipts) per call.
 4. **Claim.** A proof puts the request message in the Outbox. The relayer then calls `claim` on the vault with a
    batch of requests. For each, the vault consumes the message and checks the receipt against a batch that the caller
    executed. It pays the relayer in one transfer. It adds each app's change to the app's remainder, a balance that
@@ -82,9 +82,10 @@ The vault keeps no state per request, only each app's remainder.
 
 An app can name a precondition message next to a request. It is usually of the same L2 tx, which then sends two
 L2-to-L1 messages: that one, which the call needs in the Outbox to succeed, and the request message, which the
-vault needs to pay the relayer. The relayer waits for the proof, and the executor appends the message's witness to
-the calldata as its last four arguments. Any other call runs once the request is in a proposed block. No contract
-checks this.
+vault needs to pay the relayer. The relayer waits for the proof. The executor then appends the message's witness as
+the call's last four arguments, `(uint256 epoch, uint256 numCheckpointsInEpoch, uint256 leafIndex, bytes32[] path)`,
+so the arguments before them must be static. Any other call runs once the request is in a proposed block. No
+contract checks when a call runs.
 
 ## Latency tips
 

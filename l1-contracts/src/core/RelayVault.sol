@@ -87,14 +87,14 @@ contract RelayVault is IRelayVault {
     bytes32[] memory ids = new bytes32[](_executions.length);
     for (uint256 i = 0; i < _executions.length; i++) {
       Execution calldata execution = _executions[i];
-      ids[i] = RelayLib.requestId(execution.request);
-      _consumeOnce(ids[i], execution.request, execution.outbox, Payout.Relay);
-      calls[i] = RelayCall(execution.request, execution.args, execution.preconditionWitness);
+      ids[i] = RelayLib.requestId(execution.call.request);
+      _consumeOnce(ids[i], execution.call.request, execution.outbox, Payout.Relay);
+      calls[i] = execution.call;
     }
 
     (, uint256[] memory gasUsed, uint256 batch) = EXECUTOR.executeBatch(calls);
     for (uint256 i = 0; i < _executions.length; i++) {
-      total += _settle(ids[i], _executions[i].request, gasUsed[i], batch);
+      total += _settle(ids[i], _executions[i].call.request, gasUsed[i], batch);
     }
     AZTEC.safeTransfer(msg.sender, total);
   }

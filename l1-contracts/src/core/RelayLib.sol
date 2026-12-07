@@ -14,7 +14,9 @@ import {Math} from "@oz/utils/math/Math.sol";
 struct RelayRequest {
   bytes32 app;
   address target;
-  bytes32 calldataHash;
+  uint32 selector;
+  bytes32 argsHash;
+  bool hasPrecondition;
   uint64 gasLimit;
   uint128 maxAztecPerGas;
   uint128 relayTip;
@@ -26,8 +28,9 @@ struct RelayRequest {
 
 struct RelayCall {
   RelayRequest request;
-  bytes prefix;
-  bytes suffix;
+  bytes args;
+  // Zeroed out when the request has no precondition message.
+  OutboxWitness preconditionWitness;
 }
 
 struct OutboxWitness {
@@ -51,9 +54,7 @@ struct Claim {
 }
 
 struct Execution {
-  RelayRequest request;
-  bytes prefix;
-  bytes suffix;
+  RelayCall call;
   OutboxWitness outbox;
 }
 
@@ -79,6 +80,17 @@ library RelayLib {
 
   function requestId(RelayRequest calldata _request) internal pure returns (bytes32) {
     return Hash.sha256ToField(abi.encode(_request));
+  }
+
+  function witnessArgs(uint256 _argsLength, OutboxWitness calldata _witness) internal pure returns (bytes memory) {
+    return abi.encodePacked(
+      Epoch.unwrap(_witness.epoch),
+      _witness.numCheckpointsInEpoch,
+      _witness.leafIndex,
+      _argsLength + 4 * 32,
+      _witness.path.length,
+      _witness.path
+    );
   }
 
   function creditContent(bytes32 _app, uint256 _amount) internal pure returns (bytes32) {

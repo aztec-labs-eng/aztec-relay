@@ -59,8 +59,24 @@ Every stage of the full relay lifecycle succeeded on live Sepolia / Aztec testne
    - Relayer received **`100.0050991014208 FEE`** (`100 FEE` tip + actual gas reimbursement)
    - App remainder credited in `RelayVault.remainders`: **`0.3498133985817 FEE`** (unused gas cap change)
 
-## 5. Findings & Follow-Ups
+## 5. Partial-Proof & Latency-Tip Validation (2026-12-07)
+
+Configured `statefulset/testnet-prover-node` (`KEY_INDEX_START=7998`, `PROVER_NODE_PROOF_SUBMISSION_TARGET_ADDRESS=0xc4b37Ba0800174A22F128E4b798183EBA115FBb3`, full-epoch proving kept enabled) and upgraded `aztec-relayer` (Helm revision 2) with `prover.adminUrl` enabled:
+
+1. **Full-Epoch Proof via `ProofTimestamper`:** epoch `1724` submitted cleanly to `ProofTimestamper` via [`0x5f11b747...2827743`](https://sepolia.etherscan.io/tx/0x5f11b747cd956b06e5a6c1db2edf15e462a0ca90f52664f3a567fdc412827743).
+2. **L2 Latency-Tip Request (`11:31:56.8 UTC`):**
+   - L2 Tx: `0x1002746d7ba3841edefaf0a6e18e30b4ba4f67a5b4962f9d91dea3266f8ac049`
+   - Request ID: `0x00a381c2d935b7d1e1efb2ae62f80100d37aa6eb07f14369d1896bc4bb9d58bb`
+   - Parameters: `gasLimit = 250_000`, `relayTip = 10 FEE`, `latencyTip = 150 FEE`, `latencyDeadline = now + 3600`
+3. **L1 Execution (`11:32:13.6 UTC`, +16.8s):** [`0x38dad7f5...105eb8`](https://sepolia.etherscan.io/tx/0x38dad7f53a399f52f83f7572c595a382a5d037fde55bd91e7f195aa614105eb8) (`MockSweeper.swept === true`).
+4. **Mid-Epoch Partial Proof Triggered (`11:32:40.0 UTC`, +43s):** `aztec-relayer-0` started a partial proof on `testnet-prover-node-0` for epoch `1725`, checkpoints `54851..54858` (8 of 32 slots).
+5. **Partial Proof Published (`11:34:14.8 UTC`, +2m 18s, 80s top-tree proving):** [`0x683d2e29...611b02`](https://sepolia.etherscan.io/tx/0x683d2e290429d760f5c773291ac27c7d4cde14406a34260582f28a7727611b02) sent to `ProofTimestamper`.
+6. **Latency Tip & Relay Payout Claimed (`11:34:26–27 UTC`, +2m 30s total):**
+   - Claimed `150 FEE` latency tip + `10.000125 FEE` relay payout
+   - Relayer L1 `FEE` balance increased from `100.005099...` to `260.005224... FEE`
+
+## 6. Findings & Follow-Ups
 
 - **Proposed vs. checkpointed tip ([A-2660](https://linear.app/aztec-labs/issue/A-2660/make-relayer-follow-checkpointed-chain)):** `Relayer.#sync()` currently scans up to `node.getChainTips().proposed`, which gave ~15s end-to-end latency but exposes the relayer to reorg risk if a proposed block is dropped before checkpointing. Follow-up scheduled for next cycle to follow `checkpointed` instead.
 - **Simulation safety verified:** An earlier test request with `gasLimit = 100_000` (below Sepolia's ~127k gas cost for `MockSweeper.sweep`) was caught during pre-submission simulation (`CallFailed(0)`) without wasting L1 gas.
-- **Not yet tested:** Latency tips (`ProofTimestamper` + prover node `proofSubmissionTargetAddress`), `RelayVault.refund`, and `RelayVault.pushRemainder`.
+- **Not yet tested:** `RelayVault.refund` and `RelayVault.pushRemainder`.

@@ -97,6 +97,7 @@ pub contract RelayLedger {
         self.storage.balances.at(app).read()
     }
 
+    // Not `#[internal]` because internal functions cannot be generic.
     #[contract_library_method]
     fn request_relay<let N: u32>(context: &mut PrivateContext, params: RelayParams, calldata: [Field; N]) -> Field {
         // An L1 `address` cannot hold more than 160 bits, so a larger target would give an id that L1 cannot rebuild.

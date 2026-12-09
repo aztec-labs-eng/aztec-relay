@@ -24,7 +24,7 @@ import { EmbeddedWallet } from '@aztec-labs/wallets/embedded';
 
 import { MockSweeperAbi, MockSweeperBytecode, RelayVaultAbi } from '@aztec-relay/l1-contracts';
 import { RelayLedgerContract } from '@aztec-relay/noir-contracts.js/RelayLedger';
-import { computeRequestId, toRelayRequest, toRequestRelayCall } from '@aztec-relay/relay-lib';
+import { computeRequestId, splitCalldata, toRelayRequest, toRequestRelayCall } from '@aztec-relay/relay-lib';
 
 function env(name) {
   const value = process.env[name];
@@ -197,7 +197,7 @@ try {
     const sweepId = toHex(randomBytes(32));
     const params = {
       target: smoke.sweeper,
-      calldata: encodeFunctionData({ abi: MockSweeperAbi, functionName: 'sweep', args: [sweepId] }),
+      ...splitCalldata(encodeFunctionData({ abi: MockSweeperAbi, functionName: 'sweep', args: [sweepId] })),
       gasLimit: sweepGasLimit,
       maxAztecPerGas: 10n * aztecPerGas + 10n ** 12n,
       relayTip,

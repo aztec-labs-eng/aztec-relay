@@ -6,7 +6,7 @@ import { sleep } from '@aztec-labs/foundation/sleep';
 
 import { MockSweeperAbi, RelayExecutorAbi, RelayVaultAbi } from '@aztec-relay/l1-contracts';
 import {
-  RELAY_CALLDATA_SIZES,
+  RELAY_ARGS_SIZES,
   type RelayRequestParams,
   computeRequestId,
   gasPayment,
@@ -14,6 +14,10 @@ import {
   maxGasPayment,
   receiptLeaf,
   receiptTree,
+  requestMessageLeaf,
+  splitCalldata,
+  toRelayCall,
+  toRelayRequest,
 } from '@aztec-relay/relay-lib';
 import { FlashbotsSubmitter, type Relayer, loadExecuted } from '@aztec-relay/relayer';
 
@@ -25,7 +29,9 @@ import {
   custom,
   encodeFunctionData,
   keccak256,
+  numberToHex,
   parseEventLogs,
+  parseTransaction,
   slice,
   toHex,
 } from 'viem';
@@ -68,7 +74,9 @@ describe('relay', () => {
 
   const sweepParams = async (overrides: Partial<RelayRequestParams> = {}): Promise<RelayRequestParams> => ({
     target: t.sweeper,
-    calldata: encodeFunctionData({ abi: MockSweeperAbi, functionName: 'sweep', args: [toHex(randomBytes(32))] }),
+    ...splitCalldata(
+      encodeFunctionData({ abi: MockSweeperAbi, functionName: 'sweep', args: [toHex(randomBytes(32))] }),
+    ),
     gasLimit: SWEEP_GAS_LIMIT,
     maxAztecPerGas: 2n * (await t.aztecPerGas()),
     relayTip: RELAY_TIP,
@@ -84,7 +92,7 @@ describe('relay', () => {
       address: t.sweeper,
       abi: MockSweeperAbi,
       functionName: 'swept',
-      args: [slice(params.calldata, 4, 36)],
+      args: [slice(params.args, 0, 32)],
     });
 
   const isClaimed = async (sent: SentRequest) =>
@@ -144,15 +152,17 @@ describe('relay', () => {
   it('every size', async () => {
     relayer = t.startRelayer();
 
-    // Each request fills one calldata size: a `sweep` and random bytes after it, which the sweeper ignores. The relay
-    // tip also pays for the calldata in the relayer's transaction: twice what a direct call with that calldata costs.
+    // Each request fills one size of arguments: those of a `sweep` and random bytes after them, which the sweeper
+    // ignores. The relay tip also pays for the calldata in the relayer's transaction: twice what a direct call with that
+    // calldata costs.
     const aztecPerGas = ((await t.l1.estimateFeesPerGas()).maxFeePerGas * 10n ** 12n) / (await t.ethPerFeeAsset());
     const requests: RelayRequestParams[] = [];
-    for (const size of RELAY_CALLDATA_SIZES) {
+    for (const size of RELAY_ARGS_SIZES) {
       const params = await sweepParams({ deadline: (await t.l1Time()) + 3600n });
-      const calldata = concat([params.calldata, toHex(randomBytes(size * 31 - 36))]);
+      const args = concat([params.args, toHex(randomBytes(size * 31 - 32))]);
+      const calldata = concat([numberToHex(params.selector, { size: 4 }), args]);
       const calldataGas = await t.l1.estimateGas({ to: t.sweeper, data: calldata });
-      requests.push({ ...params, calldata, relayTip: RELAY_TIP + 2n * calldataGas * aztecPerGas });
+      requests.push({ ...params, args, relayTip: RELAY_TIP + 2n * calldataGas * aztecPerGas });
     }
     await t.deposit(
       requests.reduce((sum, params) => sum + params.gasLimit * params.maxAztecPerGas + params.relayTip, 0n),
@@ -164,7 +174,19 @@ describe('relay', () => {
     }
     await retryUntil(async () => (await Promise.all(requests.map(isSwept))).every(Boolean), 'executed', 120, 0.5);
 
-    // A claim pays only for a receipt of the request's calldata hash, so the ledger and L1 hashed the same bytes.
+    const executed = await t.l1.getContractEvents({
+      address: t.executor,
+      abi: RelayExecutorAbi,
+      eventName: 'CallExecuted',
+      args: { requestId: sent.map(({ id }) => id) },
+      fromBlock: 0n,
+    });
+    const measuredGas = executed.map(({ args }) => args.gasUsed!).sort((a, b) => (a < b ? -1 : 1));
+    expect(measuredGas).toHaveLength(sent.length);
+    expect(measuredGas.at(-1)! - measuredGas[0]).toBeLessThan(1_000n);
+
+    // The executor runs only the arguments of the request's hash, and a claim pays only for the request's id, so the
+    // ledger and L1 hashed the same bytes.
     await t.prove(sent.at(-1)!.receipt);
     const claimed = () =>
       t.l1.getContractEvents({
@@ -229,6 +251,46 @@ describe('relay', () => {
     await retryUntil(async () => (await t.aztecBalance(t.relayerAddress)) > relayerBalance, 'claimed', 60, 0.5);
   });
 
+  it('a request whose transaction died goes out last', async () => {
+    const dying = await t.requestRelay(await sweepParams());
+    const other = await t.requestRelay(await sweepParams());
+    let deadNonce: number | undefined;
+    let dyingSends = 0;
+    let droppedBehindDead = 0;
+    const endpoint = custom({
+      request: async ({ method, params }: { method: string; params: [Hex] }) => {
+        const nonce = parseTransaction(params[0]).nonce!;
+        if (params[0].includes(dying.params.args.slice(2))) {
+          dyingSends++;
+          deadNonce = nonce;
+        } else if (deadNonce !== undefined && nonce > deadNonce) {
+          droppedBehindDead++;
+        } else {
+          deadNonce = undefined;
+          return await t.l1.transport.request({ method, params });
+        }
+        return keccak256(params[0]);
+      },
+    });
+    relayer = t.startRelayer({
+      submitter: new FlashbotsSubmitter(t.relayerL1, t.relayerAccount, 10, endpoint, L1_POLLING_INTERVAL_MS),
+    });
+    await retryUntil(() => Promise.resolve(droppedBehindDead === 1), 'both transactions sent', 60, 0.5);
+
+    await t.prove(other.receipt);
+    await retryUntil(
+      async () => {
+        await t.mineL1Block();
+        return await isSwept(other.params);
+      },
+      'other request executed',
+      60,
+      0.5,
+    );
+    await retryUntil(() => Promise.resolve(dyingSends >= 2), 'dying request sent again', 60, 0.5);
+    expect(droppedBehindDead).toEqual(1);
+  });
+
   it('restart', async () => {
     const statePath = t.newStatePath();
     relayer = t.startRelayer({ statePath });
@@ -278,6 +340,37 @@ describe('relay', () => {
     await t.prove(sent.receipt);
     relayer = t.startRelayer({ statePath });
     await retryUntil(() => isClaimed(sent), 'claimed', 60, 0.5);
+  });
+
+  it('does not run a request that another relayer already ran', async () => {
+    const first = await t.requestRelay(
+      await sweepParams({
+        ...splitCalldata(
+          encodeFunctionData({ abi: MockSweeperAbi, functionName: 'swept', args: [toHex(randomBytes(32))] }),
+        ),
+      }),
+    );
+    await t.sendL1(
+      await t.l1.writeContract({
+        address: t.executor,
+        abi: RelayExecutorAbi,
+        functionName: 'executeBatch',
+        args: [[toRelayCall(first.request, first.params.args)]],
+      }),
+    );
+
+    relayer = t.startRelayer();
+    const later = await t.requestRelay(await sweepParams());
+    await retryUntil(() => isSwept(later.params), 'later request executed', 60, 0.5);
+
+    const executed = await t.l1.getContractEvents({
+      address: t.executor,
+      abi: RelayExecutorAbi,
+      eventName: 'CallExecuted',
+      args: { requestId: first.id },
+      fromBlock: 0n,
+    });
+    expect(executed).toHaveLength(1);
   });
 
   it('exit', async () => {
@@ -336,6 +429,21 @@ describe('relay', () => {
     );
   });
 
+  it('runs a request as soon as its precondition is proven, without waiting out its backoff', async () => {
+    const params = await sweepParams();
+    const id = computeRequestId({ ...toRelayRequest(t.app, params), hasPrecondition: true });
+    const sent = await t.requestRelay({ ...params, preconditionMessage: requestMessageLeaf(id, t.domain).toString() });
+    expect(sent.id).toEqual(id);
+
+    const started = Date.now();
+    relayer = t.startRelayer();
+    await sleep(20_000);
+
+    await t.prove(sent.receipt);
+    const backoffEnd = new Date(started + 1_000 + 2_000 + 4_000 + 8_000 + 16_000);
+    await retryUntil(() => isSwept(sent.params), 'request executed', { deadline: backoffEnd }, 0.5);
+  });
+
   const claimLatencyTip = async (sent: SentRequest, account: Address) =>
     ({
       address: t.vault,
@@ -350,7 +458,7 @@ describe('relay', () => {
       address: t.vault,
       abi: [...RelayVaultAbi, ...OutboxAbi],
       functionName: 'executeAndClaim',
-      args: [[{ request, prefix: params.calldata, suffix: '0x', outbox: await t.outboxWitness(receipt.txHash, id) }]],
+      args: [[{ call: toRelayCall(request, params.args), outbox: await t.outboxWitness(receipt.txHash, id) }]],
     }) as const;
 
   it('latency tip refund', async () => {
@@ -485,26 +593,13 @@ describe('relay', () => {
         address: t.executor,
         abi: RelayExecutorAbi,
         functionName: 'executeBatch',
-        args: [
-          sent.map(({ id, request, params }) => ({
-            requestId: id,
-            target: request.target,
-            prefix: params.calldata,
-            suffix: '0x' as const,
-            gasLimit: request.gasLimit,
-            deadline: request.deadline,
-          })),
-        ],
+        args: [sent.map(({ request, params }) => toRelayCall(request, params.args))],
       }),
     );
     const gasUsed = parseEventLogs({ abi: RelayExecutorAbi, eventName: 'CallExecuted', logs: executed.logs }).map(
       log => log.args.gasUsed,
     );
-    const { root, paths } = receiptTree(
-      sent.map(({ id, request }, i) =>
-        receiptLeaf(id, request.target, request.calldataHash, request.gasLimit, gasUsed[i]),
-      ),
-    );
+    const { root, paths } = receiptTree(sent.map(({ id }, i) => receiptLeaf(id, gasUsed[i])));
     await t.prove(sent[1].receipt);
     const claim = async (i: number) =>
       ({

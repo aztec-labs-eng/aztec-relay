@@ -4,12 +4,13 @@ use aztec::protocol::{
     traits::{Deserialize, Serialize, ToField},
 };
 
-// The arguments of a request other than its calldata, in the order that a relayer reads them from the tx.
+// The arguments of a request other than `args`, in the order that a relayer reads them from the tx.
 #[derive(Deserialize, Serialize)]
 pub struct RelayParams {
     pub target: EthAddress,
-    pub calldata_hash: Field,
-    pub calldata_len: u32,
+    pub selector: u32,
+    pub args_hash: Field,
+    pub args_len: u32,
     pub precondition_message: Option<Field>,
     pub precondition_message_tx: Option<Field>,
     pub gas_limit: u64,
@@ -27,7 +28,9 @@ pub struct RelayParams {
 pub struct RelayRequest {
     pub app: AztecAddress,
     pub target: EthAddress,
-    pub calldata_hash: Field,
+    pub selector: u32,
+    pub args_hash: Field,
+    pub has_precondition: bool,
     pub gas_limit: u64,
     pub max_aztec_per_gas: u128,
     pub relay_tip: u128,

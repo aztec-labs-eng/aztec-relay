@@ -4,7 +4,6 @@ pragma solidity >=0.8.27;
 import {IRollup} from "@aztec/core/interfaces/IRollup.sol";
 import {IInbox} from "@aztec/core/interfaces/messagebridge/IInbox.sol";
 import {IOutbox} from "@aztec/core/interfaces/messagebridge/IOutbox.sol";
-import {Hash} from "@aztec/core/libraries/crypto/Hash.sol";
 import {DataStructures} from "@aztec/core/libraries/DataStructures.sol";
 import {Epoch} from "@aztec/core/libraries/TimeLib.sol";
 import {IProofTimestamper} from "@core/interfaces/IProofTimestamper.sol";
@@ -73,7 +72,7 @@ contract RelayVault is IRelayVault {
       bytes32 id = RelayLib.requestId(request);
       _consumeOnce(id, request, _claims[i].outbox, Payout.Relay);
 
-      bytes32 leaf = RelayLib.receiptLeaf(id, request.target, request.calldataHash, request.gasLimit, receipt.gasUsed);
+      bytes32 leaf = RelayLib.receiptLeaf(id, receipt.gasUsed);
       require(RelayLib.verify(leaf, receipt.leafIndex, receipt.path, receipt.receiptsRoot), ReceiptNotFound(i));
       uint256 batch = EXECUTOR.batches(RelayLib.batchKey(msg.sender, receipt.receiptsRoot));
       require(batch != 0, ReceiptNotFound(i));
@@ -85,18 +84,17 @@ contract RelayVault is IRelayVault {
   /// @notice Executes the requests and pays the caller for them in the same transaction.
   function executeAndClaim(Execution[] calldata _executions) external returns (uint256 total) {
     RelayCall[] memory calls = new RelayCall[](_executions.length);
+    bytes32[] memory ids = new bytes32[](_executions.length);
     for (uint256 i = 0; i < _executions.length; i++) {
-      RelayRequest calldata request = _executions[i].request;
-      require(Hash.sha256ToField(_executions[i].prefix) == request.calldataHash, CalldataMismatch(i));
-      bytes32 id = RelayLib.requestId(request);
-      _consumeOnce(id, request, _executions[i].outbox, Payout.Relay);
-      calls[i] =
-        RelayCall(id, request.target, _executions[i].prefix, _executions[i].suffix, request.gasLimit, request.deadline);
+      Execution calldata execution = _executions[i];
+      ids[i] = RelayLib.requestId(execution.call.request);
+      _consumeOnce(ids[i], execution.call.request, execution.outbox, Payout.Relay);
+      calls[i] = execution.call;
     }
 
     (, uint256[] memory gasUsed, uint256 batch) = EXECUTOR.executeBatch(calls);
     for (uint256 i = 0; i < _executions.length; i++) {
-      total += _settle(calls[i].requestId, _executions[i].request, gasUsed[i], batch);
+      total += _settle(ids[i], _executions[i].call.request, gasUsed[i], batch);
     }
     AZTEC.safeTransfer(msg.sender, total);
   }
@@ -151,8 +149,7 @@ contract RelayVault is IRelayVault {
     internal
     returns (uint256 payment)
   {
-    (uint256 time, uint256 baseFee, uint256 ethPerFeeAsset) = RelayLib.unpackBatch(_batch);
-    require(time <= _request.deadline, ReceiptAfterDeadline(_requestId));
+    (uint256 baseFee, uint256 ethPerFeeAsset) = RelayLib.unpackBatch(_batch);
     uint256 gasPayment = RelayLib.gasPayment(_request, _gasUsed, baseFee, ethPerFeeAsset);
     remainders[_request.app] += RelayLib.maxGasPayment(_request) - gasPayment;
     payment = gasPayment + _request.relayTip;

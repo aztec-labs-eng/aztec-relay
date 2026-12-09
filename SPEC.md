@@ -20,11 +20,13 @@ A request names one L1 call and caps what the app pays for it.
 | --- | --- |
 | `app` | The L2 contract that pays. The ledger sets it to its caller. |
 | `target` | The L1 contract to call. |
-| `calldataHash` | The `sha256ToField` hash of the calldata that the app fixes. A relayer can append to that calldata. |
+| `selector` | The function of `target` to call. An app that allows only some L1 functions checks `target` and `selector`. |
+| `argsHash` | The `sha256ToField` hash of the arguments that the app fixes, after the selector. |
+| `hasPrecondition` | Whether the call consumes a [precondition message](#preconditions). |
 | `gasLimit` | The gas limit of the call. |
 | `maxAztecPerGas` | The most AZTEC that the app pays per unit of gas. |
 | `relayTip` | The AZTEC that the relayer gets on top of the gas payment. |
-| `deadline` | The L1 timestamp after which the call cannot run. |
+| `deadline` | The L1 timestamp after which the call cannot run. Can be at most a day in the future. |
 | `latencyTip` | The AZTEC that the first prover of the request's checkpoint gets. Zero offers none. See [Latency tips](#latency-tips). |
 | `latencyDeadline` | The L1 timestamp by which that proof must land. |
 | `salt` | Tells apart two requests that are otherwise equal. |
@@ -51,21 +53,21 @@ is not in the figure. The dashed edge is the payment to the relayer.
 1. **Deposit.** Anyone calls `deposit` on the vault for an app. The vault takes the AZTEC and sends a credit message
    to the ledger through the Inbox. Anyone can then call `credit` on the ledger, which consumes the message and
    adds the amount to the app's balance.
-2. **Request.** The app calls `request_relay_<n>_fields` on the ledger. The ledger has one such function per calldata
-   size, from 16 to 2,048 fields of 31 bytes, and the app calls the smallest that holds its calldata. The ledger
+2. **Request.** The app calls `request_relay_<n>_fields` on the ledger. The ledger has one such function per size of the
+   arguments, from 16 to 2,048 fields of 31 bytes, and the app calls the smallest that holds them. The ledger
    debits the app by the most that the request can cost, and sends the request id to the vault as the request
-   message. It emits only a marker event. The fields and the calldata travel in the L2 tx, as arguments that the
+   message. It emits only a marker event. The fields and the arguments travel in the L2 tx, as inputs that the
    ledger's public call never reads. They never reach blobs, so they cost no DA gas. A relayer fetches them from a
-   node before the tx is finalized. The app computes `calldataHash` off-chain, and the ledger does not check it
-   against the calldata. The relayer recomputes it and skips a request whose calldata does not match.
+   node before the tx is finalized. The ledger does not check `argsHash` against the arguments. The relayer does,
+   and skips a request that does not match.
 3. **Execute.** A relayer calls `executeBatch` on the executor with one or more requests. For each, the executor
-   checks the deadline, calls the target with `gasLimit`, and measures the gas that the call used. One failed call
-   reverts the whole batch, so a failed call is never paid. The executor writes one storage slot for the batch,
-   which commits to a [receipt](#receipts) per call.
+   checks the deadline and `argsHash`, calls `selector` on the target with the arguments and `gasLimit`, and measures
+   the gas that the call used. One failed call reverts the whole batch, so a failed call is never paid. The executor
+   writes one storage slot for the batch, which commits to a [receipt](#receipts) per call.
 4. **Claim.** A proof puts the request message in the Outbox. The relayer then calls `claim` on the vault with a
-   batch of requests. For each, the vault consumes the message, checks the receipt against a batch that the caller
-   executed, and checks that the batch ran by the deadline. It pays the relayer in one transfer. It adds each app's
-   change to the app's remainder, a balance that the vault keeps for the app.
+   batch of requests. For each, the vault consumes the message and checks the receipt against a batch that the caller
+   executed. It pays the relayer in one transfer. It adds each app's change to the app's remainder, a balance that
+   the vault keeps for the app.
 5. **Refund.** If nobody claims a request, anyone can call `refund` on the vault after its last deadline, the later
    of `deadline` and `latencyDeadline`, plus a claim window. The vault consumes the message and adds the unpaid part
    of the request's maximum cost to the app's remainder. The window must be long enough for a proof to cover the
@@ -80,8 +82,10 @@ The vault keeps no state per request, only each app's remainder.
 
 An app can name a precondition message next to a request. It is usually of the same L2 tx, which then sends two
 L2-to-L1 messages: that one, which the call needs in the Outbox to succeed, and the request message, which the
-vault needs to pay the relayer. The relayer waits for the proof and appends the precondition message's witness to
-the calldata. Any other call runs once the request is in a proposed block. No contract checks this.
+vault needs to pay the relayer. The relayer waits for the proof. The executor then appends the message's witness as
+the call's last four arguments, `(uint256 epoch, uint256 numCheckpointsInEpoch, uint256 leafIndex, bytes32[] path)`,
+so the arguments before them must be static. Any other call runs once the request is in a proposed block. No
+contract checks when a call runs.
 
 ## Latency tips
 
@@ -96,7 +100,7 @@ A relayer with a prover node starts a partial epoch proof when the latency tips 
 ## Receipts
 
 A call can run before a proof puts its request message in the Outbox, so the vault pays the relayer later, against
-a receipt. A receipt binds the request id, the target, the calldata hash, `gasLimit` and the gas used.
+a receipt. A receipt binds the request id and the gas used.
 
 If the request's block is dropped or pruned, the request message never reaches the Outbox, and the relayer is paid
 only if the app sends the same request again. This risk is accepted. Once sequencers relay, the proposer and the
@@ -124,8 +128,7 @@ executor's overhead, the claim and the priority fee.
 
 ## Relayer
 
-A relayer rebuilds each request from its tx, and trusts it only if the tx sent its request message. It executes a
-request when the payment covers its L1 cost, and tries the others again until their deadline.
+A relayer rebuilds each request from its tx, and trusts it only if the tx sent its request message.
 
 It simulates each batch first. A call can still pass in simulation and revert on L1: a malicious app can build one
 that does, and another relayer can run the request first. The reverted transaction costs the relayer gas. A relayer

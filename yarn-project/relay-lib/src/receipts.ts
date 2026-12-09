@@ -1,4 +1,4 @@
-import { type Address, type Hex, encodeAbiParameters, keccak256, zeroHash } from 'viem';
+import { type Hex, encodeAbiParameters, keccak256, zeroHash } from 'viem';
 
 export interface ReceiptWitness {
   receiptsRoot: Hex;
@@ -7,19 +7,8 @@ export interface ReceiptWitness {
   path: Hex[];
 }
 
-export function receiptLeaf(
-  requestId: Hex,
-  target: Address,
-  calldataHash: Hex,
-  gasLimit: bigint,
-  gasUsed: bigint,
-): Hex {
-  return keccak256(
-    encodeAbiParameters(
-      [{ type: 'bytes32' }, { type: 'address' }, { type: 'bytes32' }, { type: 'uint256' }, { type: 'uint256' }],
-      [requestId, target, calldataHash, gasLimit, gasUsed],
-    ),
-  );
+export function receiptLeaf(requestId: Hex, gasUsed: bigint): Hex {
+  return keccak256(keccak256(encodeAbiParameters([{ type: 'bytes32' }, { type: 'uint256' }], [requestId, gasUsed])));
 }
 
 // Mirrors `RelayLib.merkleRoot`: the tree is padded to a power of two, and a node past the live count is zero.

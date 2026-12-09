@@ -64,3 +64,4 @@ Then we roll out twice: first on Sepolia, where the prover node is easy to test,
 - Consider replacing the relayer's `PROVING_COST_PER_CHECKPOINT` with a flat minimum profit per proof
     - The off-chain proving costs cents per proof, little next to the L1 gas and the race between provers, so one
       margin can cover it, the cost of a lost race and the error of the gas model
+- Who will be pushing the remainders back to the app? Shall we have the relayers do it as well?

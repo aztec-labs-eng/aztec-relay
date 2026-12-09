@@ -9,9 +9,7 @@ interface IRelayVault {
   event Refunded(bytes32 indexed requestId, uint256 amount);
   event LatencyTipClaimed(bytes32 indexed requestId, address indexed prover, uint256 amount);
 
-  error CalldataMismatch(uint256 index);
   error ReceiptNotFound(uint256 index);
-  error ReceiptAfterDeadline(bytes32 requestId);
   error RefundTooEarly();
   error AlreadyPaid(bytes32 requestId);
   error NoLatencyTip(bytes32 requestId);

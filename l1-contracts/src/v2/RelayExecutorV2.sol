@@ -284,9 +284,8 @@ contract RelayExecutorV2 {
     uint256 remainder,
     uint256 tip
   ) internal pure {
-    uint256 word =
-      (uint256(uint32(gasUsed)) << 224) | (uint256(status) << 216) | (uint256(uint96(owed)) << 120)
-      | (uint256(uint96(remainder)) << 24);
+    uint256 word = (uint256(uint32(gasUsed)) << 224) | (uint256(status) << 216);
+    word |= (uint256(uint96(owed)) << 120) | (uint256(uint96(remainder)) << 24);
     assembly ("memory-safe") {
       let at := add(add(buf, 32), mul(i, 73))
       mstore(at, id)

@@ -39,8 +39,9 @@ outputs are required.
 - Relayer image: `./release-image/bootstrap.sh`, after `./bootstrap.sh`. It copies the host's build outputs into the
   image. `./release-image/bootstrap.sh release` pushes it to `$DOCKER_REGISTRY` with `DOCKER_USERNAME` and
   `DOCKER_PASSWORD`, tagged with the version, when `REF_NAME` is a semver tag. `DRY_RUN=1` skips the push.
-- CI: `./bootstrap.sh ci` builds, checks format, lints, runs every test including e2e, and builds the relayer image.
-  `.github/workflows/ci.yml` runs it on pull requests and pushes to `main`.
+- CI: `./bootstrap.sh ci` builds and checks format, then runs lint, the unit tests, each e2e suite and the relayer
+  image build in parallel. `.github/workflows/ci.yml` runs it on pull requests and pushes to `main`. One e2e suite
+  runs with `./bootstrap.sh e2e src/<suite>.test.ts`.
 - Release: `./bootstrap.sh ci-release` builds and publishes the relayer image for a `v*` tag, without tests.
   `.github/workflows/release.yml` runs it on `v*` tags.
 - Lint: `./bootstrap.sh lint <package-dir>...`; omit package directories for full lint.

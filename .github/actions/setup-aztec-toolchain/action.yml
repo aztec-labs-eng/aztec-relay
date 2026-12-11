@@ -40,6 +40,26 @@ runs:
       shell: bash
       run: corepack enable
 
+    - name: Restore yarn dependencies cache
+      if: inputs.install-node == 'true'
+      uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      with:
+        path: |
+          ~/.yarn/berry/cache
+          yarn-project/node_modules
+          yarn-project/.yarn/install-state.gz
+          l1-contracts/node_modules
+          l1-contracts/.yarn/install-state.gz
+        key: yarn-deps-${{ runner.os }}-node${{ inputs.node-version }}-${{ hashFiles('yarn-project/yarn.lock', 'l1-contracts/yarn.lock') }}
+        restore-keys: yarn-deps-${{ runner.os }}-node${{ inputs.node-version }}-
+
+    - name: Restore nargo dependencies cache
+      if: inputs.install-aztec == 'true'
+      uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      with:
+        path: ~/nargo
+        key: nargo-deps-${{ runner.os }}-${{ hashFiles('noir-projects/*/Nargo.toml') }}
+
     - name: Restore aztec toolchain cache
       if: inputs.install-aztec == 'true'
       id: aztec-cache

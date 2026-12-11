@@ -14,12 +14,15 @@ auto_detect_solc = false
 bytecode_hash = "none"
 remappings = [
   "@core/=src/core/",
+  "@v2/=src/v2/",
   "@aztec/=node_modules/@aztec-foundation/l1-artifacts/l1-contracts/src/",
   "@aztec-blob-lib/=node_modules/@aztec-foundation/l1-artifacts/l1-contracts/src/mock/libraries/",
   "@oz/=node_modules/@aztec-foundation/l1-artifacts/l1-contracts/lib/openzeppelin-contracts/contracts/",
   "@test/=test/",
   "forge-std/=node_modules/@aztec-foundation/l1-artifacts/l1-contracts/lib/forge-std/src/"
 ]
+additional_compiler_profiles = [{ name = "v2", via_ir = true }]
+compilation_restrictions = [{ paths = "src/v2/**", via_ir = true }]
 
 [fmt]
 line_length = 120

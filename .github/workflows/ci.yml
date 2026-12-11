@@ -26,3 +26,33 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y parallel
 
       - run: exec ./bootstrap.sh ci
+
+  gas-report:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          marker='<!-- l1-gas-report -->'
+          body=$(./l1-contracts/bootstrap.sh gas_report_diff HEAD^1)
+          comment=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --paginate \
+            --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$marker\"))) | .id" | tail -n 1)
+          if [ -z "$body" ]; then
+            [ -z "$comment" ] && exit 0
+            body="## L1 gas report"$'\n\n'"No changes in gas."
+          fi
+          if [ -n "$comment" ]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$comment" -f body="$marker"$'\n'"$body"
+          else
+            gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body "$marker"$'\n'"$body"
+          fi

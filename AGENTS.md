@@ -29,6 +29,9 @@ outputs are required.
 - L1 tests: `./l1-contracts/bootstrap.sh test`.
 - L1 gas benchmark: `./l1-contracts/bootstrap.sh test --isolate --match-path 'test/gas/*' -vv`. It logs one
   `GAS|<scenario>|<step>|<requests>|<gas>|<app gas>` line per step. `--isolate` runs each call as its own transaction.
+- L1 gas report: `./l1-contracts/bootstrap.sh gas_report` writes the benchmark's lines to
+  `l1-contracts/gas_report.md`. Commit it with any change that moves gas: CI runs `gas_report --check` and fails
+  when it is stale. On a pull request, CI comments the gas changes against the base branch.
 - Noir build: `./noir-projects/bootstrap.sh [<package>...]`.
 - Noir tests: `./noir-projects/bootstrap.sh test`. It compiles the contracts and runs the TXE tests.
 - TypeScript build: `(cd yarn-project && yarn workspace <package-name> run build)`. `@aztec-relay/noir-contracts.js`

@@ -48,7 +48,7 @@ e2e() {
 ci() {
   build
   format --check
-  local jobs=("./bootstrap.sh lint" "./bootstrap.sh test" "./release-image/bootstrap.sh")
+  local jobs=("./bootstrap.sh lint" "./bootstrap.sh test" "./l1-contracts/bootstrap.sh gas_report --check" "./release-image/bootstrap.sh")
   for suite in yarn-project/end-to-end/src/*.test.ts; do
     jobs+=("./bootstrap.sh e2e src/${suite##*/}")
   done

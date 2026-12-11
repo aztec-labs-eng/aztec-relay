@@ -74,18 +74,38 @@ contract RelayGasTest is Test {
     checkpoint = epoch * 32;
     rollup.propose(checkpoint, epoch - 1, ETH_PER_FEE_ASSET);
     _prewarm();
+    _describe("warmup", "The first sweep after setup. It writes cold storage, so it costs more than later sweeps.");
     _sweeps(1, true, "warmup");
   }
 
   function test_gas() public {
+    _describe("sweep x1", "One request without a precondition, executed, then claimed after its epoch is proven.");
     _sweeps(1, true, "sweep x1");
+    _describe(
+      "sweep x10 batched", "Ten requests without a precondition, executed in one transaction and claimed in one."
+    );
     _sweeps(10, true, "sweep x10 batched");
+    _describe(
+      "sweep x10 one per tx", "Ten requests without a precondition, executed one per transaction and claimed in one."
+    );
     _sweeps(10, false, "sweep x10 one per tx");
+    _describe(
+      "exit x1", "One token exit whose precondition is its outbox message, executed and claimed in one transaction."
+    );
     _exits(1, 0, "exit x1");
+    _describe("exit x10", "Ten token exits, executed and claimed in one transaction.");
     _exits(10, 0, "exit x10");
+    _describe("exit+tip x1", "One token exit with a latency tip, proven through the timestamper, then its tip claimed.");
     _exits(1, LATENCY_TIP, "exit+tip x1");
+    _describe(
+      "exit+tip x10", "Ten token exits with latency tips, proven through the timestamper, then their tips claimed."
+    );
     _exits(10, LATENCY_TIP, "exit+tip x10");
+    _describe(
+      "proof", "An epoch root proof of 8 checkpoints, submitted to the rollup directly and through the timestamper."
+    );
     _proofOverhead(8);
+    _describe("deposit", "A deposit of fee asset into an app's balance in the vault.");
     _deposit();
   }
 
@@ -403,6 +423,10 @@ contract RelayGasTest is Test {
     console.log(
       string.concat("GAS|", _scenario, "|", _step, "|", vm.toString(_n), "|", vm.toString(_gas), "|", vm.toString(_app))
     );
+  }
+
+  function _describe(string memory _scenario, string memory _description) internal pure {
+    console.log(string.concat("SCENARIO|", _scenario, "|", _description));
   }
 
   function _prewarm() internal {}

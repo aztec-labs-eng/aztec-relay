@@ -10,6 +10,7 @@ import { mainnet } from 'viem/chains';
 
 import { redactedHttp } from './redacted_http.js';
 import { Relayer } from './relayer.js';
+import { RelayerV2 } from './relayer_v2.js';
 import { FlashbotsSubmitter, PublicSubmitter, type TransactionAccount } from './submitter.js';
 
 const DEFAULT_FLASHBOTS_BLOCK_RANGE = 5;
@@ -68,6 +69,23 @@ async function main() {
     submitter = new FlashbotsSubmitter(l1, account, blockRange);
   } else {
     submitter = new PublicSubmitter(l1, account);
+  }
+
+  if (process.env.RELAY_V2 === 'true') {
+    const relayerV2 = new RelayerV2({
+      node: createAztecNodeClient(env('AZTEC_NODE_URL')),
+      l1,
+      submitter,
+      ledger: AztecAddress.fromStringUnsafe(env('RELAY_LEDGER')),
+      vault: env('RELAY_VAULT') as Address,
+      statePath: env('RELAYER_STATE_PATH'),
+      withdrawTo: process.env.RELAYER_WITHDRAW_TO as Address | undefined,
+      minWithdrawal: process.env.RELAYER_MIN_WITHDRAWAL ? BigInt(process.env.RELAYER_MIN_WITHDRAWAL) : undefined,
+    });
+    relayerV2.start();
+    process.once('SIGINT', () => void relayerV2.stop());
+    process.once('SIGTERM', () => void relayerV2.stop());
+    return;
   }
 
   // With a prover node, the relayer starts a proof when the latency tips pay for it.

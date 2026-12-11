@@ -17,6 +17,11 @@ A request is hashed in Noir (`noir-projects/relay_ledger_contract/src/relay.nr`)
 (`l1-contracts/src/core/RelayLib.sol`) and rebuilt in TypeScript (`yarn-project/relay-lib/src/request.ts`). A
 change to its encoding changes all three in the same change.
 
+Relay v2 ([docs/v2/RELAY_V2.md](./docs/v2/RELAY_V2.md)) adds a sequence number to the request's message. Its content
+is built in Noir (`noir-projects/relay_ledger_v2_contract/src/relay.nr`), Solidity (`l1-contracts/src/v2/RelayLibV2.sol`)
+and TypeScript (`yarn-project/relay-lib/src/v2.ts`), which change together. v2 runs next to v1; a v2 change does not
+change v1.
+
 ## Development commands
 
 Use the narrowest command that covers the changed layer. Run full `./bootstrap.sh` only when cross-layer generated

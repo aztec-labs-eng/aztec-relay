@@ -27,6 +27,16 @@ yarn workspace @aztec-relay/relayer start
 | `PROVING_COST_PER_CHECKPOINT` | With a prover node: the off-chain cost of proving one checkpoint, in AZTEC wei. |
 | `PROVING_SECONDS` | With a prover node: how long a proof takes to land on L1. |
 
+Relay v2 ([docs/v2/RELAY_V2.md](../../docs/v2/RELAY_V2.md)) uses these too:
+
+| Variable | Meaning |
+|---|---|
+| `RELAY_V2` | `true` runs the v2 relayer. `RELAY_LEDGER` is then a `RelayLedgerV2` and `RELAY_VAULT` a `RelayVaultV2`. |
+| `RELAYER_WITHDRAW_TO` | Optional, v2: the address that gets the relayer's settled balance. Without it the balance stays in the vault. |
+| `RELAYER_MIN_WITHDRAWAL` | Optional, v2: the smallest balance, in AZTEC wei, that the relayer withdraws. Default 0. |
+
+The v2 relayer has no prover node mode: in v2 the executor pays a latency tip when the call runs by `latencyDeadline`.
+
 On mainnet the relayer sends through Flashbots Protect, which drops a transaction that would revert. On any other
 chain it sends through `L1_RPC_URL` to the public mempool.
 

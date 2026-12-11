@@ -14,7 +14,9 @@ yarn workspace @aztec-relay/relayer start
 | Variable | Meaning |
 |---|---|
 | `L1_RPC_URL` | The L1 RPC for every read. It cannot be Flashbots Protect. |
-| `RELAYER_PRIVATE_KEY` | The key that sends the relayer's L1 transactions and gets paid. |
+| `RELAYER_PRIVATE_KEY` | The key that sends the relayer's L1 transactions and gets paid. Required unless `WEB3_SIGNER_URL` is set. |
+| `WEB3_SIGNER_URL` | Optional: a Web3Signer instance that signs the relayer's L1 transactions. |
+| `RELAYER_ADDRESS` | With Web3Signer: the signing address, which also gets paid. |
 | `AZTEC_NODE_URL` | The Aztec node to scan for requests. |
 | `RELAY_LEDGER` | The `RelayLedger` address on L2. |
 | `RELAY_VAULT` | The `RelayVault` address on L1. |

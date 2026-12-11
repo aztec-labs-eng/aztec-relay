@@ -1,0 +1,41 @@
+l1RpcUrl: ""
+
+image: ""
+imagePullPolicy: IfNotPresent
+
+privateKey: ""
+web3signerUrl: ""
+relayerAddress: ""
+addressConfigMap:
+  name: ""
+  key: address
+
+aztecNodeUrl: ""
+relayLedger: ""
+relayVault: ""
+
+prover:
+  adminUrl: ""
+  provingCostPerCheckpoint: ""
+  provingSeconds: ""
+
+logLevel: "info"
+env: {}
+
+resources:
+  requests:
+    cpu: "100m"
+    memory: "256Mi"
+  limits:
+    cpu: "1"
+    memory: "1Gi"
+
+persistence:
+  size: 1Gi
+  storageClass: ""
+
+podSecurityContext: {}
+nodeSelector: {}
+
+podAnnotations:
+  cluster-autoscaler.kubernetes.io/safe-to-evict: "false"

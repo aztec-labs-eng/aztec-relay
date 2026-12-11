@@ -8,17 +8,22 @@ import {
   type Client,
   type Hex,
   InternalRpcError,
-  type LocalAccount,
   type PublicClient,
   RpcRequestError,
   type TransactionReceipt,
   TransactionReceiptNotFoundError,
+  type TransactionSerializable,
   type Transport,
   createClient,
   http,
   keccak256,
 } from 'viem';
 import { sendRawTransaction } from 'viem/actions';
+
+export interface TransactionAccount {
+  readonly address: Address;
+  signTransaction(transaction: TransactionSerializable): Promise<Hex>;
+}
 
 export interface L1Tx {
   to: Address;
@@ -47,7 +52,7 @@ export abstract class Submitter {
 
   constructor(
     protected readonly l1: PublicClient<Transport, Chain>,
-    protected readonly account: LocalAccount,
+    protected readonly account: TransactionAccount,
     protected readonly pollIntervalMs = 1000,
   ) {}
 
@@ -167,7 +172,7 @@ export class FlashbotsSubmitter extends Submitter {
 
   constructor(
     l1: PublicClient<Transport, Chain>,
-    account: LocalAccount,
+    account: TransactionAccount,
     private readonly blockRange: number,
     // Fast mode sends the tx to every builder. A test replaces the endpoint.
     endpoint: Transport = http(`https://rpc.flashbots.net/fast?blockRange=${blockRange}`),

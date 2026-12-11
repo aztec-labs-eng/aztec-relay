@@ -52,6 +52,13 @@ build_circuit() {
   )
 }
 
+contract_is_built() {
+  local name="$1" artifact
+  artifact=$(find "$name/target" -maxdepth 1 -name '*.json' 2>/dev/null | head -1)
+  [ -n "$artifact" ] || return 1
+  [ -z "$(find "$name" -path "$name/target" -prune -o \( -name '*.nr' -o -name Nargo.toml \) -newer "$artifact" -print)" ]
+}
+
 build_one() {
   local name="$1"
   [ -f "$name/Nargo.toml" ] || { echo "Unknown package: $name" >&2; exit 1; }
@@ -131,12 +138,13 @@ test_cmd() {
   require_aztec_toolchain aztec-nargo aztec-txe
 
   # TXE `deploy` loads each contract's compiled artifact from its target/, produced by `aztec compile` (not by
-  # `aztec-nargo test`). Build the contracts up front so a fresh clone (e.g. CI) has the artifacts before any test
-  # deploys them. Doing full noir-project build here would be unnecessarily heavy so we compile just the contracts.
+  # `aztec-nargo test`). Build each contract whose artifact is missing or older than its sources, so a fresh clone
+  # (e.g. CI) has the artifacts before any test deploys them. Doing full noir-project build here would be
+  # unnecessarily heavy so we compile just the contracts.
   for proj in */; do
     [ -f "$proj/Nargo.toml" ] || continue
     [ "$(pkg_type "${proj%/}")" = "contract" ] || continue
-    build_contract "${proj%/}"
+    contract_is_built "${proj%/}" || build_contract "${proj%/}"
   done
 
   # Launch the toolchain's TXE as the oracle resolver. It binds 127.0.0.1 and reads its port from TXE_PORT.

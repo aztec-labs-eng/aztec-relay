@@ -13,9 +13,10 @@ deps() {
 }
 
 build() {
-  deps
-  ./noir-projects/bootstrap.sh
-  ./l1-contracts/bootstrap.sh build
+  parallel --tag --halt now,fail=1 ::: \
+    "./l1-contracts/bootstrap.sh all" \
+    ./noir-projects/bootstrap.sh \
+    "cd yarn-project && corepack yarn install --immutable"
   (cd yarn-project && ./bootstrap.sh build --skip-install)
 }
 
@@ -41,16 +42,17 @@ test_cmd() {
 }
 
 e2e() {
-  (cd yarn-project && LOG_LEVEL=warn yarn workspace @aztec-relay/end-to-end run test:e2e)
+  (cd yarn-project && LOG_LEVEL=warn yarn workspace @aztec-relay/end-to-end run test:e2e "$@")
 }
 
 ci() {
   build
   format --check
-  lint
-  test_cmd
-  e2e
-  ./release-image/bootstrap.sh
+  local jobs=("./bootstrap.sh lint" "./bootstrap.sh test" "./release-image/bootstrap.sh")
+  for suite in yarn-project/end-to-end/src/*.test.ts; do
+    jobs+=("./bootstrap.sh e2e src/${suite##*/}")
+  done
+  parallel --tag --halt now,fail=1 ::: "${jobs[@]}"
 }
 
 release() {
@@ -70,7 +72,7 @@ case "$cmd" in
   format)     format "$@" ;;
   lint)       lint "$@" ;;
   test)       test_cmd "$@" ;;
-  e2e)        e2e ;;
+  e2e)        e2e "$@" ;;
   ci)
     export CI=1
     ci
@@ -85,7 +87,7 @@ case "$cmd" in
   release)    release ;;
   clean|clean-lite) clean_lite ;;
   *)
-    echo "Usage: $0 [init|build|deps|format [--check]|lint [<package-dir>...]|test|e2e|ci|ci-release|release|clean|clean-lite]" >&2
+    echo "Usage: $0 [init|build|deps|format [--check]|lint [<package-dir>...]|test|e2e [<test file>...]|ci|ci-release|release|clean|clean-lite]" >&2
     exit 1
     ;;
 esac

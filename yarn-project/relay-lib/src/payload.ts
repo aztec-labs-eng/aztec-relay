@@ -87,11 +87,16 @@ function readOption<T>(reader: FieldReader, map: (value: Fr) => T): T | undefine
 }
 
 // The caller must still check each request against the L2-to-L1 messages of the tx.
-export function decodeRelayRequests(tx: Tx, ledger: AztecAddress, debitSelector: FunctionSelector): DecodedRequest[] {
+export function decodeRelayRequests(
+  tx: Tx,
+  ledger: AztecAddress,
+  debitSelector: FunctionSelector,
+  debitFields = DEBIT_FIELDS,
+): DecodedRequest[] {
   const requests: DecodedRequest[] = [];
   for (const { request, calldata: values } of tx.getPublicCallRequestsWithCalldata()) {
     // The size of a request's arguments is what the call carries after the selector, the debit and the payload.
-    const size = values.length - 1 - DEBIT_FIELDS - RELAY_PAYLOAD_FIELDS;
+    const size = values.length - 1 - debitFields - RELAY_PAYLOAD_FIELDS;
     if (
       !request.contractAddress.equals(ledger) ||
       !request.msgSender.equals(ledger) ||
@@ -103,7 +108,7 @@ export function decodeRelayRequests(tx: Tx, ledger: AztecAddress, debitSelector:
     try {
       const reader = new FieldReader(values, 1);
       const app = AztecAddress.fromFieldUnsafe(reader.readField());
-      reader.skip(1);
+      reader.skip(debitFields - 1);
       const target = EthAddress.fromField(reader.readField()).toString();
       const selector = reader.readU32();
       const argsHash = reader.readField().toString();

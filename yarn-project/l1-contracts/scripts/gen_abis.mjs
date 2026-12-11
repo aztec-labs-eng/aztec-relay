@@ -20,6 +20,8 @@ const TARGETS = {
   RelayExecutor: 'RelayExecutor.sol/RelayExecutor.json',
   ProofTimestamper: 'ProofTimestamper.sol/ProofTimestamper.json',
   MockSweeper: 'MockSweeper.sol/MockSweeper.json',
+  RelayVaultV2: 'RelayVaultV2.sol/RelayVaultV2.json',
+  RelayExecutorV2: 'RelayExecutorV2.sol/RelayExecutorV2.json',
 };
 
 rmSync(OUT_DIR, { recursive: true, force: true });

@@ -6,7 +6,7 @@ import {RelayCall} from "@core/RelayLib.sol";
 
 interface IRelayExecutor {
   event CallExecuted(bytes32 indexed requestId, uint256 gasUsed);
-  event BatchExecuted(address indexed relayer, bytes32 receiptsRoot);
+  event BatchExecuted(address indexed relayer, uint256 slot, bytes32 receiptsRoot, uint256 batch);
 
   error EmptyBatch();
   error Expired(uint256 index);
@@ -14,11 +14,13 @@ interface IRelayExecutor {
   error InsufficientGas(uint256 index);
   error CallFailed(uint256 index);
 
-  function executeBatch(RelayCall[] calldata _calls)
+  function executeBatch(RelayCall[] calldata _calls, uint256 _slot)
     external
     returns (bytes32 root, uint256[] memory gasUsed, uint256 batch);
 
-  function batches(bytes32 _batchKey) external view returns (uint256);
+  function execute(RelayCall[] calldata _calls) external returns (bytes32 root, uint256[] memory gasUsed, uint256 batch);
+
+  function receipts(address _relayer, uint256 _slot) external view returns (bytes32);
 
   function ROLLUP() external view returns (IRollup);
 }

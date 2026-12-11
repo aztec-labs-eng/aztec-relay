@@ -12,16 +12,22 @@ contract RelayExecutor is IRelayExecutor {
 
   IRollup public immutable ROLLUP;
 
-  mapping(bytes32 batchKey => uint256 packed) public batches;
+  mapping(address relayer => mapping(uint256 slot => bytes32 receipt)) public receipts;
 
   constructor(IRollup _rollup) {
     ROLLUP = _rollup;
   }
 
-  function executeBatch(RelayCall[] calldata _calls)
+  function executeBatch(RelayCall[] calldata _calls, uint256 _slot)
     external
     returns (bytes32 root, uint256[] memory gasUsed, uint256 batch)
   {
+    (root, gasUsed, batch) = execute(_calls);
+    receipts[msg.sender][_slot] = RelayLib.receipt(root, batch);
+    emit BatchExecuted(msg.sender, _slot, root, batch);
+  }
+
+  function execute(RelayCall[] calldata _calls) public returns (bytes32 root, uint256[] memory gasUsed, uint256 batch) {
     uint256 n = _calls.length;
     require(n > 0, EmptyBatch());
     bytes32[] memory leaves = new bytes32[](n);
@@ -54,7 +60,5 @@ contract RelayExecutor is IRelayExecutor {
     }
     root = RelayLib.merkleRoot(leaves);
     batch = RelayLib.packBatch(block.basefee, EthPerFeeAssetE12.unwrap(ROLLUP.getEthPerFeeAsset()));
-    batches[RelayLib.batchKey(msg.sender, root)] = batch;
-    emit BatchExecuted(msg.sender, root);
   }
 }

@@ -6,12 +6,11 @@ import {IInbox} from "@aztec/core/interfaces/messagebridge/IInbox.sol";
 import {IOutbox} from "@aztec/core/interfaces/messagebridge/IOutbox.sol";
 import {DataStructures} from "@aztec/core/libraries/DataStructures.sol";
 import {Epoch} from "@aztec/core/libraries/TimeLib.sol";
-import {IProofTimestamper} from "@core/interfaces/IProofTimestamper.sol";
+import {IProofTimestamper, ProofRecord} from "@core/interfaces/IProofTimestamper.sol";
 import {IRelayExecutor} from "@core/interfaces/IRelayExecutor.sol";
 import {IRelayVault} from "@core/interfaces/IRelayVault.sol";
 import {
   Claim,
-  Execution,
   HalfPaid,
   LatencyTipClaim,
   OutboxWitness,
@@ -72,29 +71,28 @@ contract RelayVault is IRelayVault {
       bytes32 id = RelayLib.requestId(request);
       _consumeOnce(id, request, _claims[i].outbox, Payout.Relay);
 
-      bytes32 leaf = RelayLib.receiptLeaf(id, receipt.gasUsed);
-      require(RelayLib.verify(leaf, receipt.leafIndex, receipt.path, receipt.receiptsRoot), ReceiptNotFound(i));
-      uint256 batch = EXECUTOR.batches(RelayLib.batchKey(msg.sender, receipt.receiptsRoot));
-      require(batch != 0, ReceiptNotFound(i));
-      total += _settle(id, request, receipt.gasUsed, batch);
+      bytes32 root = RelayLib.rootOf(RelayLib.receiptLeaf(id, receipt.gasUsed), receipt.leafIndex, receipt.path);
+      require(EXECUTOR.receipts(msg.sender, receipt.slot) == RelayLib.receipt(root, receipt.batch), ReceiptNotFound(i));
+      total += _settle(id, request, receipt.gasUsed, receipt.batch);
     }
     AZTEC.safeTransfer(msg.sender, total);
   }
 
   /// @notice Executes the requests and pays the caller for them in the same transaction.
-  function executeAndClaim(Execution[] calldata _executions) external returns (uint256 total) {
-    RelayCall[] memory calls = new RelayCall[](_executions.length);
-    bytes32[] memory ids = new bytes32[](_executions.length);
-    for (uint256 i = 0; i < _executions.length; i++) {
-      Execution calldata execution = _executions[i];
-      ids[i] = RelayLib.requestId(execution.call.request);
-      _consumeOnce(ids[i], execution.call.request, execution.outbox, Payout.Relay);
-      calls[i] = execution.call;
+  function executeAndClaim(RelayCall[] calldata _calls, OutboxWitness[] calldata _witnesses)
+    external
+    returns (uint256 total)
+  {
+    require(_calls.length == _witnesses.length, LengthMismatch());
+    bytes32[] memory ids = new bytes32[](_calls.length);
+    for (uint256 i = 0; i < _calls.length; i++) {
+      ids[i] = RelayLib.requestId(_calls[i].request);
+      _consumeOnce(ids[i], _calls[i].request, _witnesses[i], Payout.Relay);
     }
 
-    (, uint256[] memory gasUsed, uint256 batch) = EXECUTOR.executeBatch(calls);
-    for (uint256 i = 0; i < _executions.length; i++) {
-      total += _settle(ids[i], _executions[i].call.request, gasUsed[i], batch);
+    (, uint256[] memory gasUsed, uint256 batch) = EXECUTOR.execute(_calls);
+    for (uint256 i = 0; i < _calls.length; i++) {
+      total += _settle(ids[i], _calls[i].request, gasUsed[i], batch);
     }
     AZTEC.safeTransfer(msg.sender, total);
   }
@@ -126,10 +124,15 @@ contract RelayVault is IRelayVault {
       bytes32 id = RelayLib.requestId(request);
       (Epoch epoch, uint256 indexInEpoch) = _consumeOnce(id, request, _claims[i].outbox, Payout.LatencyTip);
 
-      uint256 firstInEpoch = TIMESTAMPER.firstCheckpoints(epoch);
-      uint256 checkpoint = firstInEpoch + indexInEpoch;
-      require(firstInEpoch != 0 && TIMESTAMPER.provenInTime(checkpoint, request.latencyDeadline), NotProvenInTime(i));
-      require(ROLLUP.getFirstProvenBy(checkpoint) == msg.sender, NotFirstProver(i));
+      uint256 proofEnd = _claims[i].proofEnd;
+      ProofRecord memory proof = TIMESTAMPER.proofs(proofEnd);
+      uint256 checkpoint = proof.start + indexInEpoch;
+      require(
+        proof.time != 0 && proof.time <= request.latencyDeadline && proof.epoch == Epoch.unwrap(epoch)
+          && proof.prevProven < checkpoint && checkpoint <= proofEnd,
+        NotProvenInTime(i)
+      );
+      require(ROLLUP.getFirstProvenBy(proofEnd) == msg.sender, NotFirstProver(i));
       total += request.latencyTip;
       emit LatencyTipClaimed(id, msg.sender, request.latencyTip);
     }

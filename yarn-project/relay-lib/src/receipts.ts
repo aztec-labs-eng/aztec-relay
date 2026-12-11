@@ -1,7 +1,8 @@
 import { type Hex, encodeAbiParameters, keccak256, zeroHash } from 'viem';
 
 export interface ReceiptWitness {
-  receiptsRoot: Hex;
+  slot: bigint;
+  batch: bigint;
   gasUsed: bigint;
   leafIndex: bigint;
   path: Hex[];

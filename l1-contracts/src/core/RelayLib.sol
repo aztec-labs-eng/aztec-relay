@@ -41,7 +41,8 @@ struct OutboxWitness {
 }
 
 struct ReceiptWitness {
-  bytes32 receiptsRoot;
+  uint256 slot;
+  uint256 batch;
   uint256 gasUsed;
   uint256 leafIndex;
   bytes32[] path;
@@ -53,14 +54,10 @@ struct Claim {
   ReceiptWitness receipt;
 }
 
-struct Execution {
-  RelayCall call;
-  OutboxWitness outbox;
-}
-
 struct LatencyTipClaim {
   RelayRequest request;
   OutboxWitness outbox;
+  uint256 proofEnd;
 }
 
 enum Payout {
@@ -121,8 +118,8 @@ library RelayLib {
     return keccak256(bytes.concat(keccak256(abi.encode(_requestId, _gasUsed))));
   }
 
-  function batchKey(address _relayer, bytes32 _receiptsRoot) internal pure returns (bytes32) {
-    return keccak256(abi.encode(_relayer, _receiptsRoot));
+  function receipt(bytes32 _receiptsRoot, uint256 _batch) internal pure returns (bytes32) {
+    return keccak256(abi.encode(_receiptsRoot, _batch));
   }
 
   function packBatch(uint256 _baseFee, uint256 _ethPerFeeAsset) internal pure returns (uint256) {
@@ -153,11 +150,10 @@ library RelayLib {
     return _leaves[0];
   }
 
-  function verify(bytes32 _leaf, uint256 _index, bytes32[] calldata _path, bytes32 _root) internal pure returns (bool) {
-    bytes32 node = _leaf;
+  function rootOf(bytes32 _leaf, uint256 _index, bytes32[] calldata _path) internal pure returns (bytes32 node) {
+    node = _leaf;
     for (uint256 i = 0; i < _path.length; i++) {
       node = (_index >> i) & 1 == 0 ? keccak256(abi.encode(node, _path[i])) : keccak256(abi.encode(_path[i], node));
     }
-    return node == _root;
   }
 }

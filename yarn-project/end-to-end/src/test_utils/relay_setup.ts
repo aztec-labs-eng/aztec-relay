@@ -364,24 +364,27 @@ export class RelaySetup {
     await aztecNodeService.getAutomineSequencer()!.prove(checkpoint);
   }
 
-  async timestampProvenTip(): Promise<void> {
-    const rollup = this.context.deployL1ContractsValues.l1ContractAddresses.rollupAddress.toString();
-    const checkpoint = await this.l1.readContract({
-      address: rollup,
+  provenCheckpoint(): Promise<bigint> {
+    return this.l1.readContract({
+      address: this.context.deployL1ContractsValues.l1ContractAddresses.rollupAddress.toString(),
       abi: RollupAbi,
       functionName: 'getProvenCheckpointNumber',
     });
+  }
+
+  async timestampProvenTip(): Promise<void> {
+    const checkpoint = await this.provenCheckpoint();
     const epoch = await this.l1.readContract({
-      address: rollup,
+      address: this.context.deployL1ContractsValues.l1ContractAddresses.rollupAddress.toString(),
       abi: RollupAbi,
       functionName: 'getEpochForCheckpoint',
       args: [checkpoint],
     });
     const [first] = await this.context.aztecNode.getCheckpointsData({ epoch: EpochNumber(Number(epoch)) });
+    const start = BigInt(first.checkpointNumber);
+    const record = (await this.l1Time()) | (epoch << 64n) | (start << 128n) | ((start - 1n) << 192n);
     const { ethCheatCodes } = this.context;
-    const timestamper = EthAddress.fromString(this.timestamper);
-    await ethCheatCodes.store(timestamper, ethCheatCodes.keccak256(0n, checkpoint), await this.l1Time());
-    await ethCheatCodes.store(timestamper, ethCheatCodes.keccak256(1n, epoch), BigInt(first.checkpointNumber));
+    await ethCheatCodes.store(EthAddress.fromString(this.timestamper), ethCheatCodes.keccak256(0n, checkpoint), record);
   }
 
   async outboxWitness(txHash: TxHash, requestId: Hex): Promise<OutboxWitness> {

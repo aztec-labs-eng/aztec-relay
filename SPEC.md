@@ -10,7 +10,7 @@ identifies them. The app funds relays on L1, and the relayer is paid on L1, in A
 | `RelayVault` | L1 | Holds the AZTEC that each app deposits. Pays claims, latency tips and refunds. |
 | `RelayLedger` | L2 | Keeps each app's balance. Sends each request to the vault as an L2-to-L1 message. |
 | `ProofTimestamper` | L1 | Holds no funds. Passes each epoch proof on to the Rollup, and records when the proof landed. |
-| `RelayExecutor` | L1 | Holds no funds. Runs each call, measures the gas that it used, and commits each batch's receipts to one slot, with the base fee and the AZTEC price at that time. |
+| `RelayExecutor` | L1 | Holds no funds. Runs each call, measures the gas that it used, and commits each batch's receipts to a slot that the relayer names, with the base fee and the AZTEC price at that time. |
 
 ## Request
 
@@ -63,7 +63,7 @@ is not in the figure. The dashed edge is the payment to the relayer.
 3. **Execute.** A relayer calls `executeBatch` on the executor with one or more requests. For each, the executor
    checks the deadline and `argsHash`, calls `selector` on the target with the arguments and `gasLimit`, and measures
    the gas that the call used. One failed call reverts the whole batch, so a failed call is never paid. The executor
-   writes one storage slot for the batch, which commits to a [receipt](#receipts) per call.
+   writes the batch to one of the relayer's slots, which commits to a [receipt](#receipts) per call.
 4. **Claim.** A proof puts the request message in the Outbox. The relayer then calls `claim` on the vault with a
    batch of requests. For each, the vault consumes the message and checks the receipt against a batch that the caller
    executed. It pays the relayer in one transfer. It adds each app's change to the app's remainder, a balance that
@@ -92,8 +92,10 @@ contract checks when a call runs.
 A call with a precondition message waits for the proof of its epoch. An app that wants the proof sooner sets
 `latencyTip` and `latencyDeadline`. The first prover of the request's checkpoint gets `latencyTip` if its proof
 landed by `latencyDeadline`. The Rollup does not record when a proof lands, so the prover node sends its proof
-through the `ProofTimestamper`, which does. It also records the first checkpoint of each epoch that it proves, so the
-vault finds the request's checkpoint without the Rollup, which forgets old checkpoints.
+through the `ProofTimestamper`, which does. It writes one slot per proof, under the proof's last checkpoint: when the
+proof landed, its epoch, its first checkpoint and the proven tip before it. The vault finds the request's checkpoint
+from that record, without the Rollup, which forgets old checkpoints. A latency tip claim names the proof's last
+checkpoint.
 
 A relayer with a prover node starts a partial epoch proof when the latency tips it covers pay for it.
 
@@ -102,11 +104,15 @@ A relayer with a prover node starts a partial epoch proof when the latency tips 
 A call can run before a proof puts its request message in the Outbox, so the vault pays the relayer later, against
 a receipt. A receipt binds the request id and the gas used.
 
+Each relayer has its own slots in the executor, and a batch overwrites the slot that the relayer names. Writing over
+a used slot costs less gas than taking a new one, so a relayer reuses a slot once it has claimed every receipt in it.
+
 If the request's block is dropped or pruned, the request message never reaches the Outbox, and the relayer is paid
 only if the app sends the same request again. This risk is accepted. Once sequencers relay, the proposer and the
 relayer are likely to be the same entity, and the risk will goes away.
 
-When the request message is already in the Outbox, `executeAndClaim` runs and pays in one transaction.
+When the request message is already in the Outbox, `executeAndClaim` runs and pays in one transaction. It writes no
+receipt.
 
 ## Payment
 

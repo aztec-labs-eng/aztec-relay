@@ -12,7 +12,6 @@ import {ProofTimestamper} from "@core/ProofTimestamper.sol";
 import {RelayExecutor} from "@core/RelayExecutor.sol";
 import {
   Claim,
-  Execution,
   LatencyTipClaim,
   OutboxWitness,
   ReceiptWitness,
@@ -20,6 +19,8 @@ import {
   RelayLib,
   RelayRequest
 } from "@core/RelayLib.sol";
+import {IProofTimestamper} from "@core/interfaces/IProofTimestamper.sol";
+import {IRelayVault} from "@core/interfaces/IRelayVault.sol";
 import {RelayVault} from "@core/RelayVault.sol";
 import {IERC20} from "@oz/token/ERC20/IERC20.sol";
 import {Test, Vm, console} from "forge-std/Test.sol";
@@ -107,6 +108,75 @@ contract RelayGasTest is Test {
     _proofOverhead(8);
     _describe("deposit", "A deposit of fee asset into an app's balance in the vault.");
     _deposit();
+  }
+
+  function test_aClaimNeedsTheLatestReceiptOfItsSlot() public {
+    RelayCall[] memory calls = new RelayCall[](2);
+    ReceiptWitness[] memory receipts = new ReceiptWitness[](2);
+    bytes32[] memory messages = new bytes32[](2);
+    for (uint256 i = 0; i < 2; i++) {
+      calls[i] = _sweepCall();
+      RelayCall[] memory one = new RelayCall[](1);
+      one[0] = calls[i];
+      (uint256[] memory gasUsed, uint256 batch,) = _executeBatch(one, 5);
+      receipts[i] = ReceiptWitness(5, batch, gasUsed[0], 0, new bytes32[](0));
+      messages[i] = OutTree.messageHash(LEDGER, VERSION, address(vault), this.requestId(calls[i].request));
+    }
+    uint256[] memory at = _spread(2);
+    bytes32[][] memory paths = _prove(messages, at, 32);
+    Claim[] memory claims = new Claim[](1);
+    for (uint256 i = 0; i < 2; i++) {
+      claims[0] = Claim(calls[i].request, OutboxWitness(Epoch.wrap(epoch), 32, at[i], paths[i]), receipts[i]);
+      if (i == 0) {
+        vm.expectRevert(abi.encodeWithSelector(IRelayVault.ReceiptNotFound.selector, 0));
+      }
+      vm.prank(relayer);
+      vault.claim(claims);
+    }
+  }
+
+  function test_aLatencyTipNeedsTheProofOfItsCheckpoint() public {
+    RelayRequest memory request = _sweepCall().request;
+    request.latencyTip = LATENCY_TIP;
+    request.latencyDeadline = uint64(block.timestamp + 3600);
+    bytes32[] memory messages = new bytes32[](1);
+    messages[0] = OutTree.messageHash(LEDGER, VERSION, address(vault), this.requestId(request));
+    uint256[] memory at = new uint256[](1);
+    at[0] = 3 * 32 + 5;
+    bytes32[][] memory paths = _proveThroughTimestamper(messages, at, 8);
+    LatencyTipClaim[] memory tips = new LatencyTipClaim[](1);
+    tips[0] = LatencyTipClaim(request, OutboxWitness(Epoch.wrap(epoch), 8, at[0], paths[0]), lastProofEnd + 1);
+    vm.expectRevert(abi.encodeWithSelector(IRelayVault.NotProvenInTime.selector, 0));
+    vm.prank(relayer);
+    vault.claimLatencyTips(tips);
+
+    assertEq(timestamper.firstProof(lastProofEnd - 4), lastProofEnd);
+    tips[0].proofEnd = lastProofEnd;
+    vm.prank(relayer);
+    assertEq(vault.claimLatencyTips(tips), LATENCY_TIP);
+  }
+
+  function test_aLatencyTipNeedsAProofByItsDeadline() public {
+    RelayRequest memory request = _sweepCall().request;
+    request.latencyTip = LATENCY_TIP;
+    request.latencyDeadline = uint64(block.timestamp - 1);
+    bytes32[] memory messages = new bytes32[](1);
+    messages[0] = OutTree.messageHash(LEDGER, VERSION, address(vault), this.requestId(request));
+    uint256[] memory at = new uint256[](1);
+    at[0] = 5;
+    bytes32[][] memory paths = _proveThroughTimestamper(messages, at, 8);
+    LatencyTipClaim[] memory tips = new LatencyTipClaim[](1);
+    tips[0] = LatencyTipClaim(request, OutboxWitness(Epoch.wrap(epoch), 8, at[0], paths[0]), lastProofEnd);
+    vm.expectRevert(abi.encodeWithSelector(IRelayVault.NotProvenInTime.selector, 0));
+    vm.prank(relayer);
+    vault.claimLatencyTips(tips);
+  }
+
+  function test_firstProofIgnoresAProofSentToTheRollup() public {
+    uint256 first = checkpoint + 1;
+    _prove(new bytes32[](0), new uint256[](0), 8);
+    vm.expectRevert(abi.encodeWithSelector(IProofTimestamper.NoProof.selector, first));
+    timestamper.firstProof(first);
   }
 
   function _sweeps(uint256 _n, bool _batched, string memory _name) internal {
@@ -409,7 +479,7 @@ contract RelayGasTest is Test {
   function _nextEpoch() internal {
     epoch++;
     checkpoint = epoch * 32;
-    vm.warp(block.timestamp + 72 * 32);
+    vm.warp(vm.getBlockTimestamp() + 72 * 32);
   }
 
   function _measure() internal view returns (uint256) {
@@ -429,38 +499,42 @@ contract RelayGasTest is Test {
     console.log(string.concat("SCENARIO|", _scenario, "|", _description));
   }
 
-  function _prewarm() internal {}
+  function _prewarm() internal {
+    bytes32 inner = keccak256(abi.encode(relayer, uint256(0)));
+    for (uint256 slot = 0; slot < 16; slot++) {
+      vm.store(address(executor), keccak256(abi.encode(slot, inner)), bytes32(uint256(1)));
+    }
+  }
 
-  function _executeBatch(RelayCall[] memory _calls, uint256)
+  function _executeBatch(RelayCall[] memory _calls, uint256 _slot)
     internal
     returns (uint256[] memory gasUsed, uint256 batch, bytes32 root)
   {
     vm.prank(relayer);
-    (root, gasUsed, batch) = executor.executeBatch(_calls);
+    (root, gasUsed, batch) = executor.executeBatch(_calls, _slot);
   }
 
-  function _receipt(uint256, bytes32 _root, uint256, uint256 _gasUsed, uint256 _leafIndex, bytes32[] memory _path)
-    internal
-    pure
-    returns (ReceiptWitness memory)
-  {
-    return ReceiptWitness(_root, _gasUsed, _leafIndex, _path);
+  function _receipt(
+    uint256 _slot,
+    bytes32,
+    uint256 _batch,
+    uint256 _gasUsed,
+    uint256 _leafIndex,
+    bytes32[] memory _path
+  ) internal pure returns (ReceiptWitness memory) {
+    return ReceiptWitness(_slot, _batch, _gasUsed, _leafIndex, _path);
   }
 
   function _executeAndClaim(RelayCall[] memory _calls, OutboxWitness[] memory _witnesses) internal {
-    Execution[] memory executions = new Execution[](_calls.length);
-    for (uint256 i = 0; i < _calls.length; i++) {
-      executions[i] = Execution(_calls[i], _witnesses[i]);
-    }
     vm.prank(relayer);
-    vault.executeAndClaim(executions);
+    vault.executeAndClaim(_calls, _witnesses);
   }
 
   function _tipClaim(RelayRequest memory _request, OutboxWitness memory _outbox)
     internal
-    pure
+    view
     returns (LatencyTipClaim memory)
   {
-    return LatencyTipClaim(_request, _outbox);
+    return LatencyTipClaim(_request, _outbox, lastProofEnd);
   }
 }

@@ -47,13 +47,13 @@ contract RelayExecutorTest is Test {
   }
 
   function test_callsTheSelectorWithTheArgs() public {
-    executor.executeBatch(calls);
+    executor.executeBatch(calls, 0);
     assertEq(target.lastCall(), abi.encodeWithSelector(bytes4(SELECTOR), uint256(7)));
   }
 
   function test_appendsThePreconditionWitness() public {
     calls[0].request.hasPrecondition = true;
-    executor.executeBatch(calls);
+    executor.executeBatch(calls, 0);
     bytes32[] memory path = new bytes32[](2);
     path[0] = bytes32(uint256(4));
     path[1] = bytes32(uint256(5));
@@ -62,15 +62,26 @@ contract RelayExecutorTest is Test {
     );
   }
 
+  function test_storesTheReceiptInTheSlot() public {
+    (bytes32 root,, uint256 batch) = executor.executeBatch(calls, 3);
+    assertEq(executor.receipts(address(this), 3), keccak256(abi.encode(root, batch)));
+    assertEq(executor.receipts(address(this), 0), bytes32(0));
+  }
+
+  function test_executeStoresNoReceipt() public {
+    executor.execute(calls);
+    assertEq(executor.receipts(address(this), 0), bytes32(0));
+  }
+
   function test_revertsOnMismatchedArgs() public {
     calls[0].args = abi.encode(uint256(8));
     vm.expectRevert(abi.encodeWithSelector(IRelayExecutor.ArgsMismatch.selector, 0));
-    executor.executeBatch(calls);
+    executor.executeBatch(calls, 0);
   }
 
   function test_revertsAfterDeadline() public {
     vm.warp(DEADLINE + 1);
     vm.expectRevert(abi.encodeWithSelector(IRelayExecutor.Expired.selector, 0));
-    executor.executeBatch(calls);
+    executor.executeBatch(calls, 0);
   }
 }

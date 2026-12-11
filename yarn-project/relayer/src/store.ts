@@ -10,12 +10,14 @@ export interface ExecutedRecord {
   request: RelayRequest;
   l2TxHash: TxHash;
   l1TxHash: Hex;
+  slot: bigint;
 }
 
 interface StoredRecord {
   request: { [K in keyof RelayRequest]: RelayRequest[K] extends bigint ? string : RelayRequest[K] };
   l2TxHash: string;
   l1TxHash: Hex;
+  slot: string;
 }
 
 export function loadExecuted(path: string): ExecutedRecord[] {
@@ -28,7 +30,7 @@ export function loadExecuted(path: string): ExecutedRecord[] {
     }
     throw err;
   }
-  return (JSON.parse(json) as StoredRecord[]).map(({ request, l2TxHash, l1TxHash }) => ({
+  return (JSON.parse(json) as StoredRecord[]).map(({ request, l2TxHash, l1TxHash, slot }) => ({
     request: {
       app: request.app,
       target: request.target,
@@ -45,6 +47,7 @@ export function loadExecuted(path: string): ExecutedRecord[] {
     },
     l2TxHash: TxHash.fromString(l2TxHash),
     l1TxHash,
+    slot: BigInt(slot),
   }));
 }
 
@@ -52,7 +55,7 @@ export function loadExecuted(path: string): ExecutedRecord[] {
 // whole, and the flushes before and after it make a power loss leave either the old file or the new one.
 export function saveExecuted(path: string, records: ExecutedRecord[]): void {
   // The caller's entries carry more than a record, and only the record goes in the file.
-  const stored = records.map(({ request, l2TxHash, l1TxHash }) => ({ request, l2TxHash, l1TxHash }));
+  const stored = records.map(({ request, l2TxHash, l1TxHash, slot }) => ({ request, l2TxHash, l1TxHash, slot }));
   const json = JSON.stringify(stored, (_, value) => (typeof value === 'bigint' ? value.toString() : value));
   const temp = `${path}.tmp`;
   const file = openSync(temp, 'w');

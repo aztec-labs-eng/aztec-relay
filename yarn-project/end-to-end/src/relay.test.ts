@@ -355,7 +355,7 @@ describe('relay', () => {
         address: t.executor,
         abi: RelayExecutorAbi,
         functionName: 'executeBatch',
-        args: [[toRelayCall(first.request, first.params.args)]],
+        args: [[toRelayCall(first.request, first.params.args)], 0n],
       }),
     );
 
@@ -449,7 +449,15 @@ describe('relay', () => {
       address: t.vault,
       abi: [...RelayVaultAbi, ...OutboxAbi],
       functionName: 'claimLatencyTips',
-      args: [[{ request: sent.request, outbox: await t.outboxWitness(sent.receipt.txHash, sent.id) }]],
+      args: [
+        [
+          {
+            request: sent.request,
+            outbox: await t.outboxWitness(sent.receipt.txHash, sent.id),
+            proofEnd: await t.provenCheckpoint(),
+          },
+        ],
+      ],
       account,
     }) as const;
 
@@ -458,7 +466,7 @@ describe('relay', () => {
       address: t.vault,
       abi: [...RelayVaultAbi, ...OutboxAbi],
       functionName: 'executeAndClaim',
-      args: [[{ call: toRelayCall(request, params.args), outbox: await t.outboxWitness(receipt.txHash, id) }]],
+      args: [[toRelayCall(request, params.args)], [await t.outboxWitness(receipt.txHash, id)]],
     }) as const;
 
   it('latency tip refund', async () => {
@@ -593,13 +601,19 @@ describe('relay', () => {
         address: t.executor,
         abi: RelayExecutorAbi,
         functionName: 'executeBatch',
-        args: [sent.map(({ request, params }) => toRelayCall(request, params.args))],
+        args: [sent.map(({ request, params }) => toRelayCall(request, params.args)), 0n],
       }),
     );
     const gasUsed = parseEventLogs({ abi: RelayExecutorAbi, eventName: 'CallExecuted', logs: executed.logs }).map(
       log => log.args.gasUsed,
     );
+    const [{ args: batch }] = parseEventLogs({
+      abi: RelayExecutorAbi,
+      eventName: 'BatchExecuted',
+      logs: executed.logs,
+    });
     const { root, paths } = receiptTree(sent.map(({ id }, i) => receiptLeaf(id, gasUsed[i])));
+    expect(batch.receiptsRoot).toEqual(root);
     await t.prove(sent[1].receipt);
     const claim = async (i: number) =>
       ({
@@ -611,7 +625,7 @@ describe('relay', () => {
             {
               request: sent[i].request,
               outbox: await t.outboxWitness(sent[i].receipt.txHash, sent[i].id),
-              receipt: { receiptsRoot: root, gasUsed: gasUsed[i], leafIndex: BigInt(i), path: paths[i] },
+              receipt: { slot: 0n, batch: batch.batch, gasUsed: gasUsed[i], leafIndex: BigInt(i), path: paths[i] },
             },
           ],
         ],

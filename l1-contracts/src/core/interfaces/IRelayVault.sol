@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 pragma solidity >=0.8.27;
 
-import {Claim, Execution, LatencyTipClaim, OutboxWitness, Payout, RelayRequest} from "@core/RelayLib.sol";
+import {Claim, LatencyTipClaim, OutboxWitness, Payout, RelayCall, RelayRequest} from "@core/RelayLib.sol";
 
 interface IRelayVault {
   event Credited(bytes32 indexed app, uint256 amount, bytes32 messageHash, uint256 messageIndex);
@@ -13,6 +13,7 @@ interface IRelayVault {
   error RefundTooEarly();
   error AlreadyPaid(bytes32 requestId);
   error NoLatencyTip(bytes32 requestId);
+  error LengthMismatch();
   error RollupMismatch();
   error NotProvenInTime(uint256 index);
   error NotFirstProver(uint256 index);
@@ -22,7 +23,9 @@ interface IRelayVault {
 
   function claim(Claim[] calldata _claims) external returns (uint256 total);
 
-  function executeAndClaim(Execution[] calldata _executions) external returns (uint256 total);
+  function executeAndClaim(RelayCall[] calldata _calls, OutboxWitness[] calldata _witnesses)
+    external
+    returns (uint256 total);
 
   function refund(RelayRequest calldata _request, OutboxWitness calldata _witness) external;
 

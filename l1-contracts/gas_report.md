@@ -19,29 +19,29 @@ Gas is the transaction's gas after refunds. App gas is the gas the relayed calls
 
 | Scenario | Step | Requests | Gas | Gas per request | App gas |
 | --- | --- | --: | --: | --: | --: |
-| warmup | execute | 1 | 95186 | 95186 | 25248 |
-| warmup | claim | 1 | 131050 | 131050 | 0 |
-| warmup | TOTAL | 1 | 226236 | 226236 | 25248 |
-| sweep x1 | execute | 1 | 95198 | 95198 | 25248 |
-| sweep x1 | claim | 1 | 113962 | 113962 | 0 |
-| sweep x1 | TOTAL | 1 | 209160 | 209160 | 25248 |
-| sweep x10 batched | execute | 10 | 428177 | 42817 | 229980 |
-| sweep x10 batched | claim | 10 | 574218 | 57421 | 0 |
-| sweep x10 batched | TOTAL | 10 | 1002395 | 100239 | 229980 |
-| sweep x10 one per tx | execute | 10 | 951932 | 95193 | 252480 |
-| sweep x10 one per tx | claim | 10 | 560723 | 56072 | 0 |
-| sweep x10 one per tx | TOTAL | 10 | 1512655 | 151265 | 252480 |
-| exit x1 | executeAndClaim | 1 | 226537 | 226537 | 57255 |
-| exit x1 | TOTAL | 1 | 226537 | 226537 | 57255 |
-| exit x10 | executeAndClaim | 10 | 1213804 | 121380 | 484416 |
-| exit x10 | TOTAL | 10 | 1213804 | 121380 | 484416 |
-| exit+tip x1 | executeAndClaim | 1 | 250164 | 250164 | 57255 |
-| exit+tip x1 | claimLatencyTips | 1 | 92455 | 92455 | 0 |
-| exit+tip x1 | TOTAL | 1 | 342619 | 342619 | 57255 |
-| exit+tip x10 | executeAndClaim | 10 | 1450860 | 145086 | 484416 |
-| exit+tip x10 | claimLatencyTips | 10 | 308412 | 30841 | 0 |
-| exit+tip x10 | TOTAL | 10 | 1759272 | 175927 | 484416 |
+| warmup | execute | 1 | 78929 | 78929 | 25248 |
+| warmup | claim | 1 | 131139 | 131139 | 0 |
+| warmup | TOTAL | 1 | 210068 | 210068 | 25248 |
+| sweep x1 | execute | 1 | 78941 | 78941 | 25248 |
+| sweep x1 | claim | 1 | 114051 | 114051 | 0 |
+| sweep x1 | TOTAL | 1 | 192992 | 192992 | 25248 |
+| sweep x10 batched | execute | 10 | 412028 | 41202 | 229980 |
+| sweep x10 batched | claim | 10 | 574934 | 57493 | 0 |
+| sweep x10 batched | TOTAL | 10 | 986962 | 98696 | 229980 |
+| sweep x10 one per tx | execute | 10 | 789470 | 78947 | 252480 |
+| sweep x10 one per tx | claim | 10 | 561547 | 56154 | 0 |
+| sweep x10 one per tx | TOTAL | 10 | 1351017 | 135101 | 252480 |
+| exit x1 | executeAndClaim | 1 | 199101 | 199101 | 57255 |
+| exit x1 | TOTAL | 1 | 199101 | 199101 | 57255 |
+| exit x10 | executeAndClaim | 10 | 1148220 | 114822 | 484416 |
+| exit x10 | TOTAL | 10 | 1148220 | 114822 | 484416 |
+| exit+tip x1 | executeAndClaim | 1 | 222726 | 222726 | 57255 |
+| exit+tip x1 | claimLatencyTips | 1 | 72162 | 72162 | 0 |
+| exit+tip x1 | TOTAL | 1 | 294888 | 294888 | 57255 |
+| exit+tip x10 | executeAndClaim | 10 | 1385149 | 138514 | 484416 |
+| exit+tip x10 | claimLatencyTips | 10 | 260212 | 26021 | 0 |
+| exit+tip x10 | TOTAL | 10 | 1645361 | 164536 | 484416 |
 | proof | direct | 1 | 100148 | 100148 | 0 |
-| proof | through timestamper | 1 | 161875 | 161875 | 0 |
-| proof | timestamper overhead | 1 | 61727 | 61727 | 0 |
-| deposit | deposit | 1 | 126692 | 126692 | 0 |
+| proof | through timestamper | 1 | 140197 | 140197 | 0 |
+| proof | timestamper overhead | 1 | 40049 | 40049 | 0 |
+| deposit | deposit | 1 | 126725 | 126725 | 0 |

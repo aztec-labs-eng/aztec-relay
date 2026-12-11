@@ -474,15 +474,11 @@ export class Relayer {
     const stateOverride = [{ address: submitter.address, balance: SIMULATED_SENDER_BALANCE }];
 
     if (requestWitness) {
-      const execution = {
-        call: toRelayCall(request, params.args, preconditionWitness),
-        outbox: toOutboxWitness(requestWitness),
-      };
       const call = {
         address: vault,
         abi: RelayVaultAbi,
         functionName: 'executeAndClaim',
-        args: [[execution]],
+        args: [[toRelayCall(request, params.args, preconditionWitness)], [toOutboxWitness(requestWitness)]],
       } as const;
       const { result: payment } = await l1.simulateContract({ ...call, ...sender, stateOverride });
       const gas = await l1.estimateContractGas({ ...call, ...sender });
@@ -502,11 +498,12 @@ export class Relayer {
       return true;
     }
 
+    const slot = this.#freeSlot();
     const call = {
       address: executor,
       abi: RelayExecutorAbi,
       functionName: 'executeBatch',
-      args: [[toRelayCall(request, params.args, preconditionWitness)]],
+      args: [[toRelayCall(request, params.args, preconditionWitness)], slot],
     } as const;
     const { result } = await l1.simulateContract({ ...call, ...sender, stateOverride });
     const gas = await l1.estimateContractGas({ ...call, ...sender });
@@ -526,7 +523,7 @@ export class Relayer {
         { to: executor, data: encodeFunctionData(call), gas: withBuffer(gas), ...quote.fees },
         {
           onSigned: l1TxHash => {
-            this.executed.set(id, { id, request, l2TxHash: tracked.txHash, l1TxHash });
+            this.executed.set(id, { id, request, l2TxHash: tracked.txHash, l1TxHash, slot });
             this.#save();
           },
           onSuccess: () => {
@@ -563,7 +560,7 @@ export class Relayer {
           throw err;
         }
       }
-      const receipt = mined?.status === 'success' ? this.#receiptWitness(executor, entry.id, mined.logs) : undefined;
+      const receipt = mined?.status === 'success' ? this.#receiptWitness(executor, entry, mined.logs) : undefined;
       // A tx without a receipt past its deadline cannot land: the executor rejects the call. A node can serve a
       // receipt late, so an entry without one waits out the claim window, as an entry without a proof does.
       if (receipt) {
@@ -579,19 +576,32 @@ export class Relayer {
   }
 
   // The target can emit logs that look like the executor's, and it can call the executor itself. Only the executor's
-  // batch for this account is the receipt, and its root is the leaf of the one call.
-  #receiptWitness(executor: Address, id: Hex, logs: TransactionReceipt['logs']): ReceiptWitness | undefined {
+  // batch for this account in the entry's slot is the receipt, and its root is the leaf of the one call.
+  #receiptWitness(
+    executor: Address,
+    { id, slot }: ExecutedRequest,
+    logs: TransactionReceipt['logs'],
+  ): ReceiptWitness | undefined {
     const own = logs.filter(log => isAddressEqual(log.address, executor));
-    const root = parseEventLogs({ abi: RelayExecutorAbi, eventName: 'BatchExecuted', logs: own }).find(log =>
-      isAddressEqual(log.args.relayer, this.config.submitter.address),
-    )?.args.receiptsRoot;
+    const batch = parseEventLogs({ abi: RelayExecutorAbi, eventName: 'BatchExecuted', logs: own }).find(
+      log => isAddressEqual(log.args.relayer, this.config.submitter.address) && log.args.slot === slot,
+    )?.args;
     const gasUsed = parseEventLogs({ abi: RelayExecutorAbi, eventName: 'CallExecuted', logs: own })
       .map(log => log.args.gasUsed)
-      .find(used => receiptLeaf(id, used) === root);
-    if (root === undefined || gasUsed === undefined) {
+      .find(used => receiptLeaf(id, used) === batch?.receiptsRoot);
+    if (batch === undefined || gasUsed === undefined) {
       return undefined;
     }
-    return { receiptsRoot: root, gasUsed, leafIndex: 0n, path: [] };
+    return { slot, batch: batch.batch, gasUsed, leafIndex: 0n, path: [] };
+  }
+
+  #freeSlot(): bigint {
+    const used = new Set([...this.executed.values()].map(({ slot }) => slot));
+    let slot = 0n;
+    while (used.has(slot)) {
+      slot++;
+    }
+    return slot;
   }
 
   async #claim(): Promise<void> {
@@ -704,27 +714,22 @@ export class Relayer {
           continue;
         }
         const checkpoint = BigInt(block.checkpointNumber);
-        const [settled, firstProver, inTime] = await Promise.all([
+        const [settled, firstProver, proof] = await Promise.all([
           this.#isSettled(id, witness, PAYOUT.latencyTip),
           l1.readContract({ address: rollup, abi: ROLLUP_ABI, functionName: 'getFirstProvenBy', args: [checkpoint] }),
-          l1.readContract({
-            address: timestamper,
-            abi: ProofTimestamperAbi,
-            functionName: 'provenInTime',
-            args: [checkpoint, request.latencyDeadline],
-          }),
+          this.#timestampedProof(timestamper, checkpoint),
         ]);
         if (settled || !isAddressEqual(firstProver, submitter.address)) {
           drop(settled ? 'was claimed or refunded before this claim' : `went to ${firstProver}`);
           continue;
         }
-        if (!inTime) {
+        if (!proof || proof.time > request.latencyDeadline) {
           if (request.latencyDeadline < timestamp) {
             drop('has no recorded proof by its deadline');
           }
           continue;
         }
-        const claim = { request, outbox: toOutboxWitness(witness) };
+        const claim = { request, outbox: toOutboxWitness(witness), proofEnd: proof.end };
         await l1.simulateContract({ ...call, args: [[claim]] });
         ids.push(id);
         claims.push(claim);
@@ -756,6 +761,33 @@ export class Relayer {
         },
       },
     );
+  }
+
+  async #timestampedProof(
+    timestamper: Address,
+    checkpoint: bigint,
+  ): Promise<{ end: bigint; time: bigint } | undefined> {
+    const { l1 } = this.config;
+    try {
+      const end = await l1.readContract({
+        address: timestamper,
+        abi: ProofTimestamperAbi,
+        functionName: 'firstProof',
+        args: [checkpoint],
+      });
+      const { time } = await l1.readContract({
+        address: timestamper,
+        abi: ProofTimestamperAbi,
+        functionName: 'proofs',
+        args: [end],
+      });
+      return { end, time };
+    } catch (err) {
+      if (isRevert(err)) {
+        return undefined;
+      }
+      throw err;
+    }
   }
 
   // Whether `payout` is settled. The first payout consumes the message, and `halfPaid` records it until the second.

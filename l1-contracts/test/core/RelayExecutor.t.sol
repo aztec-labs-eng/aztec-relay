@@ -86,4 +86,14 @@ contract RelayExecutorTest is Test {
     assertEq(baseFee, receipt.baseFee);
     assertEq(ethPerFeeAsset, receipt.ethPerFeeAsset);
   }
+
+  function test_executeWithoutReceiptRecordsNoReceipt() public {
+    bytes32 id = Hash.sha256ToField(abi.encode(relayCall.request));
+    vm.expectEmit(true, false, false, false, address(executor));
+    emit IRelayExecutor.CallExecuted(id, 0);
+    RelayReceipt memory receipt = executor.executeWithoutReceipt(relayCall);
+    (uint64 gasUsed,,) = executor.receipts(address(this), id);
+    assertGt(receipt.gasUsed, 0);
+    assertEq(gasUsed, 0);
+  }
 }

@@ -19,12 +19,23 @@ contract RelayExecutor is IRelayExecutor {
     ROLLUP = _rollup;
   }
 
+  // `execute` stores the receipt for a later `claim`. `executeAndClaim` pays at once and needs no stored receipt.
   function execute(RelayCall calldata _call) external returns (RelayReceipt memory receipt) {
+    bytes32 id;
+    (id, receipt) = _execute(_call);
+    receipts[msg.sender][id] = receipt;
+  }
+
+  function executeWithoutReceipt(RelayCall calldata _call) external returns (RelayReceipt memory receipt) {
+    (, receipt) = _execute(_call);
+  }
+
+  function _execute(RelayCall calldata _call) internal returns (bytes32 id, RelayReceipt memory receipt) {
     RelayRequest calldata request = _call.request;
     require(block.timestamp <= request.deadline, Expired());
     // The executor derives the id itself, so a receipt or `CallExecuted` of an id means that request's call ran.
     require(Hash.sha256ToField(_call.args) == request.argsHash, ArgsMismatch());
-    bytes32 id = RelayLib.requestId(request);
+    id = RelayLib.requestId(request);
     bytes memory data = bytes.concat(bytes4(request.selector), _call.args);
     if (request.hasPrecondition) {
       // The request is preconditioned, so we append the precondition message Outbox witness.
@@ -45,7 +56,6 @@ contract RelayExecutor is IRelayExecutor {
       baseFee: SafeCast.toUint96(block.basefee),
       ethPerFeeAsset: SafeCast.toUint96(EthPerFeeAssetE12.unwrap(ROLLUP.getEthPerFeeAsset()))
     });
-    receipts[msg.sender][id] = receipt;
     emit CallExecuted(id, receipt.gasUsed);
   }
 }

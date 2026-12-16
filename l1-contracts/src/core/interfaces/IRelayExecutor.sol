@@ -14,6 +14,8 @@ interface IRelayExecutor {
 
   function execute(RelayCall calldata _call) external returns (RelayReceipt memory);
 
+  function executeWithoutReceipt(RelayCall calldata _call) external returns (RelayReceipt memory);
+
   function receipts(address _relayer, bytes32 _requestId)
     external
     view

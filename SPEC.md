@@ -10,7 +10,7 @@ identifies them. The app funds relays on L1, and the relayer is paid on L1, in A
 | `RelayVault` | L1 | Holds the AZTEC that each app deposits. Pays claims, latency tips and refunds. |
 | `RelayLedger` | L2 | Keeps each app's balance. Sends each request to the vault as an L2-to-L1 message. |
 | `ProofTimestamper` | L1 | Holds no funds. Passes each epoch proof on to the Rollup, and records when the proof landed. |
-| `RelayExecutor` | L1 | Holds no funds. Runs each call, measures the gas that it used, and records a receipt in one slot, with the base fee and the AZTEC price at that time. |
+| `RelayExecutor` | L1 | Holds no funds. Runs each call and measures the gas that it used, with the base fee and the AZTEC price at that time. `execute` records them as a receipt in one slot; `executeWithoutReceipt` only returns them. |
 
 ## Request
 
@@ -41,7 +41,7 @@ so it rejects a request that repeats. A request costs at most `gasLimit * maxAzt
 | Credit message | The L1-to-L2 message with which the vault sends an app's deposit or remainder to the ledger. The ledger consumes it to add the amount to the app's balance. |
 | Request message | The L2-to-L1 message with which the ledger sends a request id to the vault. The vault consumes it to pay the relayer, pay the prover a latency tip, or refund the request. |
 | Precondition message | An L2-to-L1 message that the call itself consumes, as an exit does. The call cannot succeed until a proof puts it in the Outbox. |
-| Receipt | What the executor records on L1 when a call runs. The vault pays against it. It is not a message. |
+| Receipt | The gas used, base fee and AZTEC price of one call. `execute` records it for a later `claim`; `executeWithoutReceipt` returns it to `executeAndClaim`. It is not a message. |
 
 ## Flow
 
@@ -107,7 +107,8 @@ If the request's block is dropped or pruned, the request message never reaches t
 only if the app sends the same request again. This risk is accepted. Once sequencers relay, the proposer and the
 relayer are likely to be the same entity, and the risk will goes away.
 
-When the request message is already in the Outbox, `executeAndClaim` runs and pays in one transaction.
+When the request message is already in the Outbox, `executeAndClaim` runs and pays in one transaction. It calls the
+executor's `executeWithoutReceipt`, which records no receipt.
 
 ## Payment
 

@@ -12,8 +12,6 @@ import {
   gasPayment,
   maxCost,
   maxGasPayment,
-  receiptLeaf,
-  receiptTree,
   requestMessageLeaf,
   splitCalldata,
   toRelayCall,
@@ -314,7 +312,7 @@ describe('relay', () => {
   });
 
   it('stop in flight', async () => {
-    // The endpoint holds the `executeBatch` tx, and the relayer stops while it waits for the tx.
+    // The endpoint holds the `execute` tx, and the relayer stops while it waits for the tx.
     const statePath = t.newStatePath();
     let held: { raw: Hex; recorded: boolean } | undefined;
     const endpoint = custom({
@@ -354,8 +352,8 @@ describe('relay', () => {
       await t.l1.writeContract({
         address: t.executor,
         abi: RelayExecutorAbi,
-        functionName: 'executeBatch',
-        args: [[toRelayCall(first.request, first.params.args)]],
+        functionName: 'execute',
+        args: [toRelayCall(first.request, first.params.args)],
       }),
     );
 
@@ -458,7 +456,7 @@ describe('relay', () => {
       address: t.vault,
       abi: [...RelayVaultAbi, ...OutboxAbi],
       functionName: 'executeAndClaim',
-      args: [[{ call: toRelayCall(request, params.args), outbox: await t.outboxWitness(receipt.txHash, id) }]],
+      args: [{ call: toRelayCall(request, params.args), outbox: await t.outboxWitness(receipt.txHash, id) }],
     }) as const;
 
   it('latency tip refund', async () => {
@@ -586,37 +584,30 @@ describe('relay', () => {
   });
 
   it('paid or refunded', async () => {
-    // The test is the relayer here: it runs two requests in one batch, and claims only the first.
+    // The test is the relayer here: it runs two requests, and claims only the first.
     const sent = [await t.requestRelay(await sweepParams()), await t.requestRelay(await sweepParams())];
-    const executed = await t.sendL1(
-      await t.l1.writeContract({
-        address: t.executor,
-        abi: RelayExecutorAbi,
-        functionName: 'executeBatch',
-        args: [sent.map(({ request, params }) => toRelayCall(request, params.args))],
-      }),
-    );
-    const gasUsed = parseEventLogs({ abi: RelayExecutorAbi, eventName: 'CallExecuted', logs: executed.logs }).map(
-      log => log.args.gasUsed,
-    );
-    const { root, paths } = receiptTree(sent.map(({ id }, i) => receiptLeaf(id, gasUsed[i])));
+    for (const { request, params } of sent) {
+      await t.sendL1(
+        await t.l1.writeContract({
+          address: t.executor,
+          abi: RelayExecutorAbi,
+          functionName: 'execute',
+          args: [toRelayCall(request, params.args)],
+        }),
+      );
+    }
     await t.prove(sent[1].receipt);
     const claim = async (i: number) =>
       ({
         address: t.vault,
         abi: [...RelayVaultAbi, ...OutboxAbi],
         functionName: 'claim',
-        args: [
-          [
-            {
-              request: sent[i].request,
-              outbox: await t.outboxWitness(sent[i].receipt.txHash, sent[i].id),
-              receipt: { receiptsRoot: root, gasUsed: gasUsed[i], leafIndex: BigInt(i), path: paths[i] },
-            },
-          ],
-        ],
+        args: [[{ request: sent[i].request, outbox: await t.outboxWitness(sent[i].receipt.txHash, sent[i].id) }]],
       }) as const;
 
+    await expect(t.l1.simulateContract({ ...(await claim(0)), account: t.relayerAddress })).rejects.toThrow(
+      /ReceiptNotFound/,
+    );
     await t.sendL1(await t.l1.writeContract(await claim(0)));
     await t.warpL1To(sent[1].request.deadline + CLAIM_WINDOW + 1n);
     await expect(t.l1.simulateContract(await refund(sent[0]))).rejects.toThrow(/Outbox__AlreadyNullified/);

@@ -6,7 +6,7 @@ import {Hash} from "@aztec/core/libraries/crypto/Hash.sol";
 import {Epoch} from "@aztec/core/libraries/TimeLib.sol";
 import {IRelayExecutor} from "@core/interfaces/IRelayExecutor.sol";
 import {RelayExecutor} from "@core/RelayExecutor.sol";
-import {RelayCall} from "@core/RelayLib.sol";
+import {RelayCall, RelayReceipt} from "@core/RelayLib.sol";
 import {Test} from "forge-std/Test.sol";
 
 contract RecordingTarget {
@@ -23,7 +23,7 @@ contract RelayExecutorTest is Test {
 
   RelayExecutor internal executor;
   RecordingTarget internal target;
-  RelayCall[] internal calls;
+  RelayCall internal relayCall;
 
   function setUp() public {
     address rollup = makeAddr("rollup");
@@ -31,7 +31,7 @@ contract RelayExecutorTest is Test {
     vm.mockCall(rollup, abi.encodeWithSelector(IRollup.getEthPerFeeAsset.selector), abi.encode(uint256(1)));
     executor = new RelayExecutor(IRollup(rollup));
     target = new RecordingTarget();
-    RelayCall storage c = calls.push();
+    RelayCall storage c = relayCall;
     c.args = abi.encode(uint256(7));
     c.preconditionWitness.epoch = Epoch.wrap(1);
     c.preconditionWitness.numCheckpointsInEpoch = 2;
@@ -47,13 +47,13 @@ contract RelayExecutorTest is Test {
   }
 
   function test_callsTheSelectorWithTheArgs() public {
-    executor.executeBatch(calls);
+    executor.execute(relayCall);
     assertEq(target.lastCall(), abi.encodeWithSelector(bytes4(SELECTOR), uint256(7)));
   }
 
   function test_appendsThePreconditionWitness() public {
-    calls[0].request.hasPrecondition = true;
-    executor.executeBatch(calls);
+    relayCall.request.hasPrecondition = true;
+    executor.execute(relayCall);
     bytes32[] memory path = new bytes32[](2);
     path[0] = bytes32(uint256(4));
     path[1] = bytes32(uint256(5));
@@ -63,14 +63,27 @@ contract RelayExecutorTest is Test {
   }
 
   function test_revertsOnMismatchedArgs() public {
-    calls[0].args = abi.encode(uint256(8));
-    vm.expectRevert(abi.encodeWithSelector(IRelayExecutor.ArgsMismatch.selector, 0));
-    executor.executeBatch(calls);
+    relayCall.args = abi.encode(uint256(8));
+    vm.expectRevert(abi.encodeWithSelector(IRelayExecutor.ArgsMismatch.selector));
+    executor.execute(relayCall);
   }
 
   function test_revertsAfterDeadline() public {
     vm.warp(DEADLINE + 1);
-    vm.expectRevert(abi.encodeWithSelector(IRelayExecutor.Expired.selector, 0));
-    executor.executeBatch(calls);
+    vm.expectRevert(abi.encodeWithSelector(IRelayExecutor.Expired.selector));
+    executor.execute(relayCall);
+  }
+
+  function test_recordsTheReceiptForTheCaller() public {
+    vm.fee(7);
+    RelayReceipt memory receipt = executor.execute(relayCall);
+    bytes32 id = Hash.sha256ToField(abi.encode(relayCall.request));
+    (uint64 gasUsed, uint96 baseFee, uint96 ethPerFeeAsset) = executor.receipts(address(this), id);
+    assertGt(receipt.gasUsed, 0);
+    assertEq(receipt.baseFee, 7);
+    assertEq(receipt.ethPerFeeAsset, 1);
+    assertEq(gasUsed, receipt.gasUsed);
+    assertEq(baseFee, receipt.baseFee);
+    assertEq(ethPerFeeAsset, receipt.ethPerFeeAsset);
   }
 }

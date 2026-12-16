@@ -17,7 +17,6 @@ import { RelayLedgerContract } from '@aztec-relay/noir-contracts.js/RelayLedger'
 import {
   type MessageDomain,
   type OutboxWitness,
-  type ReceiptWitness,
   type RelayRequest,
   type RelayRequestParams,
   computeRequestId,
@@ -25,7 +24,6 @@ import {
   feeAssetToEth,
   gasPayment,
   lastDeadline,
-  receiptLeaf,
   requestMessageLeaf,
   toOutboxWitness,
   toRelayCall,
@@ -45,7 +43,6 @@ import {
   encodeFunctionData,
   isAddressEqual,
   parseAbi,
-  parseEventLogs,
 } from 'viem';
 
 import { type ExecutedRecord, loadExecuted, saveExecuted } from './store.js';
@@ -82,11 +79,11 @@ interface TrackedRequest {
   failedTxs: number;
 }
 
-// A request that the relayer signed an `executeBatch` for and has not claimed.
+// A request that the relayer signed an `execute` for and has not claimed.
 interface ExecutedRequest extends ExecutedRecord {
   id: Hex;
-  // Unset until `#resolve` has read the receipt of `l1TxHash`.
-  receipt?: ReceiptWitness;
+  // False until `#resolve` sees this relayer's `l1TxHash` succeed.
+  confirmed: boolean;
 }
 
 interface SendHandlers {
@@ -163,7 +160,7 @@ export class Relayer {
     this.loop = new RunningPromise(() => this.runOnce(), this.log, config.pollIntervalMs ?? 1000);
     for (const record of loadExecuted(config.statePath)) {
       const id = computeRequestId(record.request);
-      this.executed.set(id, { ...record, id });
+      this.executed.set(id, { ...record, id, confirmed: false });
     }
     // A path that cannot be written fails here, not at the first execution.
     this.#save();
@@ -482,7 +479,7 @@ export class Relayer {
         address: vault,
         abi: RelayVaultAbi,
         functionName: 'executeAndClaim',
-        args: [[execution]],
+        args: [execution],
       } as const;
       const { result: payment } = await l1.simulateContract({ ...call, ...sender, stateOverride });
       const gas = await l1.estimateContractGas({ ...call, ...sender });
@@ -505,12 +502,12 @@ export class Relayer {
     const call = {
       address: executor,
       abi: RelayExecutorAbi,
-      functionName: 'executeBatch',
-      args: [[toRelayCall(request, params.args, preconditionWitness)]],
+      functionName: 'execute',
+      args: [toRelayCall(request, params.args, preconditionWitness)],
     } as const;
     const { result } = await l1.simulateContract({ ...call, ...sender, stateOverride });
     const gas = await l1.estimateContractGas({ ...call, ...sender });
-    const payment = gasPayment(request, result[1][0], quote.baseFee, quote.ethPerFeeAsset) + request.relayTip;
+    const payment = gasPayment(request, result.gasUsed, quote.baseFee, quote.ethPerFeeAsset) + request.relayTip;
     if (!this.#covers(`Relay request ${id}`, payment, gas + CLAIM_GAS_ALLOWANCE, quote)) {
       return false;
     }
@@ -526,7 +523,7 @@ export class Relayer {
         { to: executor, data: encodeFunctionData(call), gas: withBuffer(gas), ...quote.fees },
         {
           onSigned: l1TxHash => {
-            this.executed.set(id, { id, request, l2TxHash: tracked.txHash, l1TxHash });
+            this.executed.set(id, { id, request, l2TxHash: tracked.txHash, l1TxHash, confirmed: false });
             this.#save();
           },
           onSuccess: () => {
@@ -545,14 +542,14 @@ export class Relayer {
     return true;
   }
 
-  // An entry has no receipt until this reads the receipt of its tx: on the poll after the tx, or after a restart.
+  // An entry is unconfirmed until this sees its tx succeed: on the poll after the tx, or after a restart.
   async #resolve(): Promise<void> {
-    const unresolved = [...this.executed.values()].filter(({ receipt }) => !receipt);
+    const unresolved = [...this.executed.values()].filter(({ confirmed }) => !confirmed);
     if (unresolved.length === 0) {
       return;
     }
     const { l1 } = this.config;
-    const { executor, claimWindow } = await this.#context();
+    const { claimWindow } = await this.#context();
     const { timestamp } = await l1.getBlock();
     for (const entry of unresolved) {
       let mined: TransactionReceipt | undefined;
@@ -563,11 +560,10 @@ export class Relayer {
           throw err;
         }
       }
-      const receipt = mined?.status === 'success' ? this.#receiptWitness(executor, entry.id, mined.logs) : undefined;
-      // A tx without a receipt past its deadline cannot land: the executor rejects the call. A node can serve a
-      // receipt late, so an entry without one waits out the claim window, as an entry without a proof does.
-      if (receipt) {
-        entry.receipt = receipt;
+      // Past its deadline, a tx that is not mined cannot land: the executor rejects the call. A node can report a
+      // mined tx late, so an entry whose tx is not mined waits out the claim window, as an entry without a proof does.
+      if (mined?.status === 'success' && isAddressEqual(mined.from, this.config.submitter.address)) {
+        entry.confirmed = true;
         this.pending.delete(entry.id);
         this.log.info(`Relay request ${entry.id} ran in L1 transaction ${entry.l1TxHash}`);
       } else if (mined || lastDeadline(entry.request) + claimWindow < timestamp) {
@@ -576,22 +572,6 @@ export class Relayer {
         this.log.warn(`Relay request ${entry.id} did not run in L1 transaction ${entry.l1TxHash}`);
       }
     }
-  }
-
-  // The target can emit logs that look like the executor's, and it can call the executor itself. Only the executor's
-  // batch for this account is the receipt, and its root is the leaf of the one call.
-  #receiptWitness(executor: Address, id: Hex, logs: TransactionReceipt['logs']): ReceiptWitness | undefined {
-    const own = logs.filter(log => isAddressEqual(log.address, executor));
-    const root = parseEventLogs({ abi: RelayExecutorAbi, eventName: 'BatchExecuted', logs: own }).find(log =>
-      isAddressEqual(log.args.relayer, this.config.submitter.address),
-    )?.args.receiptsRoot;
-    const gasUsed = parseEventLogs({ abi: RelayExecutorAbi, eventName: 'CallExecuted', logs: own })
-      .map(log => log.args.gasUsed)
-      .find(used => receiptLeaf(id, used) === root);
-    if (root === undefined || gasUsed === undefined) {
-      return undefined;
-    }
-    return { receiptsRoot: root, gasUsed, leafIndex: 0n, path: [] };
   }
 
   async #claim(): Promise<void> {
@@ -611,8 +591,8 @@ export class Relayer {
     } as const;
     const ids: Hex[] = [];
     const claims = [];
-    for (const { id, request, l2TxHash, receipt } of this.executed.values()) {
-      if (!receipt) {
+    for (const { id, request, l2TxHash, confirmed } of this.executed.values()) {
+      if (!confirmed) {
         continue;
       }
       const witness = await node.getL2ToL1MembershipWitness(l2TxHash, requestMessageLeaf(id, domain));
@@ -631,7 +611,7 @@ export class Relayer {
         this.log.warn(`Relay request ${id} was claimed or refunded before this claim`);
         continue;
       }
-      const claim = { request, outbox: toOutboxWitness(witness), receipt };
+      const claim = { request, outbox: toOutboxWitness(witness) };
       try {
         // One claim that reverts must not block the others. It stays for the next poll.
         await l1.simulateContract({ ...call, args: [[claim]] });

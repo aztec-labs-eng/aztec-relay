@@ -5,56 +5,47 @@ import {IRollup} from "@aztec/core/interfaces/IRollup.sol";
 import {EthPerFeeAssetE12} from "@aztec/core/libraries/compressed-data/fees/FeeConfig.sol";
 import {Hash} from "@aztec/core/libraries/crypto/Hash.sol";
 import {IRelayExecutor} from "@core/interfaces/IRelayExecutor.sol";
-import {RelayCall, RelayLib, RelayRequest} from "@core/RelayLib.sol";
+import {RelayCall, RelayLib, RelayReceipt, RelayRequest} from "@core/RelayLib.sol";
+import {SafeCast} from "@oz/utils/math/SafeCast.sol";
 
 contract RelayExecutor is IRelayExecutor {
   uint256 internal constant CALL_GAS_BUFFER = 10_000;
 
   IRollup public immutable ROLLUP;
 
-  mapping(bytes32 batchKey => uint256 packed) public batches;
+  mapping(address relayer => mapping(bytes32 requestId => RelayReceipt)) public receipts;
 
   constructor(IRollup _rollup) {
     ROLLUP = _rollup;
   }
 
-  function executeBatch(RelayCall[] calldata _calls)
-    external
-    returns (bytes32 root, uint256[] memory gasUsed, uint256 batch)
-  {
-    uint256 n = _calls.length;
-    require(n > 0, EmptyBatch());
-    bytes32[] memory leaves = new bytes32[](n);
-    gasUsed = new uint256[](n);
-    for (uint256 i = 0; i < n; i++) {
-      RelayCall calldata c = _calls[i];
-      RelayRequest calldata request = c.request;
-      require(block.timestamp <= request.deadline, Expired(i));
-      // The executor derives the id itself, so a receipt or `CallExecuted` of an id means that request's call ran.
-      require(Hash.sha256ToField(c.args) == request.argsHash, ArgsMismatch(i));
-      bytes32 id = RelayLib.requestId(request);
-      bytes memory data = bytes.concat(bytes4(request.selector), c.args);
-      if (request.hasPrecondition) {
-        // The request is preconditioned, so we append the precondition message Outbox witness.
-        data = bytes.concat(data, RelayLib.witnessArgs(c.args.length, c.preconditionWitness));
-      }
-      address target = request.target;
-      uint256 gasLimit = request.gasLimit;
-      require(gasleft() >= gasLimit * 64 / 63 + CALL_GAS_BUFFER, InsufficientGas(i));
-      uint256 before = gasleft();
-      bool ok;
-      assembly ("memory-safe") {
-        ok := call(gasLimit, target, 0, add(data, 0x20), mload(data), 0, 0)
-      }
-      uint256 left = gasleft();
-      require(ok, CallFailed(i));
-      gasUsed[i] = before > left ? before - left : 0;
-      leaves[i] = RelayLib.receiptLeaf(id, gasUsed[i]);
-      emit CallExecuted(id, gasUsed[i]);
+  function execute(RelayCall calldata _call) external returns (RelayReceipt memory receipt) {
+    RelayRequest calldata request = _call.request;
+    require(block.timestamp <= request.deadline, Expired());
+    // The executor derives the id itself, so a receipt or `CallExecuted` of an id means that request's call ran.
+    require(Hash.sha256ToField(_call.args) == request.argsHash, ArgsMismatch());
+    bytes32 id = RelayLib.requestId(request);
+    bytes memory data = bytes.concat(bytes4(request.selector), _call.args);
+    if (request.hasPrecondition) {
+      // The request is preconditioned, so we append the precondition message Outbox witness.
+      data = bytes.concat(data, RelayLib.witnessArgs(_call.args.length, _call.preconditionWitness));
     }
-    root = RelayLib.merkleRoot(leaves);
-    batch = RelayLib.packBatch(block.basefee, EthPerFeeAssetE12.unwrap(ROLLUP.getEthPerFeeAsset()));
-    batches[RelayLib.batchKey(msg.sender, root)] = batch;
-    emit BatchExecuted(msg.sender, root);
+    address target = request.target;
+    uint256 gasLimit = request.gasLimit;
+    require(gasleft() >= gasLimit * 64 / 63 + CALL_GAS_BUFFER, InsufficientGas());
+    uint256 before = gasleft();
+    bool ok;
+    assembly ("memory-safe") {
+      ok := call(gasLimit, target, 0, add(data, 0x20), mload(data), 0, 0)
+    }
+    uint256 left = gasleft();
+    require(ok, CallFailed());
+    receipt = RelayReceipt({
+      gasUsed: SafeCast.toUint64(before - left),
+      baseFee: SafeCast.toUint96(block.basefee),
+      ethPerFeeAsset: SafeCast.toUint96(EthPerFeeAssetE12.unwrap(ROLLUP.getEthPerFeeAsset()))
+    });
+    receipts[msg.sender][id] = receipt;
+    emit CallExecuted(id, receipt.gasUsed);
   }
 }

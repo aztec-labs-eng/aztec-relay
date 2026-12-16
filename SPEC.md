@@ -10,7 +10,7 @@ identifies them. The app funds relays on L1, and the relayer is paid on L1, in A
 | `RelayVault` | L1 | Holds the AZTEC that each app deposits. Pays claims, latency tips and refunds. |
 | `RelayLedger` | L2 | Keeps each app's balance. Sends each request to the vault as an L2-to-L1 message. |
 | `ProofTimestamper` | L1 | Holds no funds. Passes each epoch proof on to the Rollup, and records when the proof landed. |
-| `RelayExecutor` | L1 | Holds no funds. Runs each call, measures the gas that it used, and commits each batch's receipts to one slot, with the base fee and the AZTEC price at that time. |
+| `RelayExecutor` | L1 | Holds no funds. Runs each call, measures the gas that it used, and records a receipt in one slot, with the base fee and the AZTEC price at that time. |
 
 ## Request
 
@@ -60,13 +60,13 @@ is not in the figure. The dashed edge is the payment to the relayer.
    ledger's public call never reads. They never reach blobs, so they cost no DA gas. A relayer fetches them from a
    node before the tx is finalized. The ledger does not check `argsHash` against the arguments. The relayer does,
    and skips a request that does not match.
-3. **Execute.** A relayer calls `executeBatch` on the executor with one or more requests. For each, the executor
-   checks the deadline and `argsHash`, calls `selector` on the target with the arguments and `gasLimit`, and measures
-   the gas that the call used. One failed call reverts the whole batch, so a failed call is never paid. The executor
-   writes one storage slot for the batch, which commits to a [receipt](#receipts) per call.
+3. **Execute.** A relayer calls `execute` on the executor with one request. The executor checks the deadline and
+   `argsHash`, calls `selector` on the target with the arguments and `gasLimit`, and measures the gas that the call
+   used. A failed call reverts, so it is never paid. The executor records the [receipt](#receipts) under the relayer
+   and the request id.
 4. **Claim.** A proof puts the request message in the Outbox. The relayer then calls `claim` on the vault with a
-   batch of requests. For each, the vault consumes the message and checks the receipt against a batch that the caller
-   executed. It pays the relayer in one transfer. It adds each app's change to the app's remainder, a balance that
+   batch of requests. For each, the vault consumes the message and reads the receipt that the executor recorded for the
+   caller. It pays the relayer in one transfer. It adds each app's change to the app's remainder, a balance that
    the vault keeps for the app.
 5. **Refund.** If nobody claims a request, anyone can call `refund` on the vault after its last deadline, the later
    of `deadline` and `latencyDeadline`, plus a claim window. The vault consumes the message and adds the unpaid part
@@ -76,7 +76,8 @@ is not in the figure. The dashed edge is the payment to the relayer.
    message. The app cannot withdraw on L1, because L1 cannot tell who controls an L2 app. To take funds out, the app
    calls `withdraw` on the ledger, which sends an L2-to-L1 message that the vault pays out.
 
-The vault keeps no state per request, only each app's remainder.
+The vault keeps each app's remainder. Per request, it keeps only a record of the first payout of a request with a
+latency tip, until the second payout or the refund.
 
 ## Preconditions
 
@@ -100,7 +101,7 @@ A relayer with a prover node starts a partial epoch proof when the latency tips 
 ## Receipts
 
 A call can run before a proof puts its request message in the Outbox, so the vault pays the relayer later, against
-a receipt. A receipt binds the request id and the gas used.
+a receipt. A receipt binds the relayer, the request id, the gas used, the base fee and the AZTEC price.
 
 If the request's block is dropped or pruned, the request message never reaches the Outbox, and the relayer is paid
 only if the app sends the same request again. This risk is accepted. Once sequencers relay, the proposer and the
@@ -130,7 +131,7 @@ executor's overhead, the claim and the priority fee.
 
 A relayer rebuilds each request from its tx, and trusts it only if the tx sent its request message.
 
-It simulates each batch first. A call can still pass in simulation and revert on L1: a malicious app can build one
+It simulates each call first. A call can still pass in simulation and revert on L1: a malicious app can build one
 that does, and another relayer can run the request first. The reverted transaction costs the relayer gas. A relayer
 avoids that by sending through Flashbots Protect endpoint that drops reverting transactions.
 

@@ -13,12 +13,10 @@ import {
   Claim,
   Execution,
   HalfPaid,
-  LatencyTipClaim,
   OutboxWitness,
   Payout,
-  ReceiptWitness,
-  RelayCall,
   RelayLib,
+  RelayReceipt,
   RelayRequest
 } from "@core/RelayLib.sol";
 import {IERC20} from "@oz/token/ERC20/IERC20.sol";
@@ -64,39 +62,27 @@ contract RelayVault is IRelayVault {
     _credit(_app, _amount);
   }
 
-  /// @notice Pays the caller for requests it executed earlier, each proven by a receipt in one of its batches.
+  /// @notice Pays the caller for requests it executed earlier, each proven by its receipt in the executor.
   function claim(Claim[] calldata _claims) external returns (uint256 total) {
     for (uint256 i = 0; i < _claims.length; i++) {
       RelayRequest calldata request = _claims[i].request;
-      ReceiptWitness calldata receipt = _claims[i].receipt;
       bytes32 id = RelayLib.requestId(request);
       _consumeOnce(id, request, _claims[i].outbox, Payout.Relay);
 
-      bytes32 leaf = RelayLib.receiptLeaf(id, receipt.gasUsed);
-      require(RelayLib.verify(leaf, receipt.leafIndex, receipt.path, receipt.receiptsRoot), ReceiptNotFound(i));
-      uint256 batch = EXECUTOR.batches(RelayLib.batchKey(msg.sender, receipt.receiptsRoot));
-      require(batch != 0, ReceiptNotFound(i));
-      total += _settle(id, request, receipt.gasUsed, batch);
+      (uint64 gasUsed, uint96 baseFee, uint96 ethPerFeeAsset) = EXECUTOR.receipts(msg.sender, id);
+      require(gasUsed != 0, ReceiptNotFound(i));
+      total += _settle(id, request, RelayReceipt(gasUsed, baseFee, ethPerFeeAsset));
     }
     AZTEC.safeTransfer(msg.sender, total);
   }
 
-  /// @notice Executes the requests and pays the caller for them in the same transaction.
-  function executeAndClaim(Execution[] calldata _executions) external returns (uint256 total) {
-    RelayCall[] memory calls = new RelayCall[](_executions.length);
-    bytes32[] memory ids = new bytes32[](_executions.length);
-    for (uint256 i = 0; i < _executions.length; i++) {
-      Execution calldata execution = _executions[i];
-      ids[i] = RelayLib.requestId(execution.call.request);
-      _consumeOnce(ids[i], execution.call.request, execution.outbox, Payout.Relay);
-      calls[i] = execution.call;
-    }
-
-    (, uint256[] memory gasUsed, uint256 batch) = EXECUTOR.executeBatch(calls);
-    for (uint256 i = 0; i < _executions.length; i++) {
-      total += _settle(ids[i], _executions[i].call.request, gasUsed[i], batch);
-    }
-    AZTEC.safeTransfer(msg.sender, total);
+  /// @notice Executes the request and pays the caller for it in the same transaction.
+  function executeAndClaim(Execution calldata _execution) external returns (uint256 payment) {
+    RelayRequest calldata request = _execution.call.request;
+    bytes32 id = RelayLib.requestId(request);
+    _consumeOnce(id, request, _execution.outbox, Payout.Relay);
+    payment = _settle(id, request, EXECUTOR.execute(_execution.call));
+    AZTEC.safeTransfer(msg.sender, payment);
   }
 
   /// @notice Returns an unclaimed request's full payment to its app's remainder once the claim window has passed.
@@ -120,7 +106,7 @@ contract RelayVault is IRelayVault {
     emit Refunded(id, amount);
   }
 
-  function claimLatencyTips(LatencyTipClaim[] calldata _claims) external returns (uint256 total) {
+  function claimLatencyTips(Claim[] calldata _claims) external returns (uint256 total) {
     for (uint256 i = 0; i < _claims.length; i++) {
       RelayRequest calldata request = _claims[i].request;
       bytes32 id = RelayLib.requestId(request);
@@ -145,12 +131,11 @@ contract RelayVault is IRelayVault {
     _credit(_app, amount);
   }
 
-  function _settle(bytes32 _requestId, RelayRequest calldata _request, uint256 _gasUsed, uint256 _batch)
+  function _settle(bytes32 _requestId, RelayRequest calldata _request, RelayReceipt memory _receipt)
     internal
     returns (uint256 payment)
   {
-    (uint256 baseFee, uint256 ethPerFeeAsset) = RelayLib.unpackBatch(_batch);
-    uint256 gasPayment = RelayLib.gasPayment(_request, _gasUsed, baseFee, ethPerFeeAsset);
+    uint256 gasPayment = RelayLib.gasPayment(_request, _receipt.gasUsed, _receipt.baseFee, _receipt.ethPerFeeAsset);
     remainders[_request.app] += RelayLib.maxGasPayment(_request) - gasPayment;
     payment = gasPayment + _request.relayTip;
     emit Claimed(_requestId, msg.sender, payment);

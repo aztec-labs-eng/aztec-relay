@@ -39,8 +39,8 @@ contract ProofTimestamper is IProofTimestamper {
   function provenInTime(uint256 _checkpoint, uint256 _deadline) external view returns (bool) {
     for (uint256 i = 0; i < Constants.MAX_CHECKPOINTS_PER_EPOCH; i++) {
       uint256 time = proofTimes[_checkpoint + i];
-      if (time != 0 && time <= _deadline) {
-        return true;
+      if (time != 0) {
+        return time <= _deadline;
       }
     }
     return false;

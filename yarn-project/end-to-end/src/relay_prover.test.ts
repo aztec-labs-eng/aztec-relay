@@ -67,17 +67,17 @@ describe('relay with a prover node', () => {
       const { to } = await t.l1.getTransaction({ hash: proven.transactionHash });
       expect(isAddressEqual(to!, t.timestamper)).toBe(true);
 
-      const tipClaimed = async () => {
-        const [claimed] = await t.l1.getContractEvents({
+      const tipPaid = async () => {
+        const [paid] = await t.l1.getContractEvents({
           address: t.vault,
           abi: RelayVaultAbi,
-          eventName: 'LatencyTipClaimed',
+          eventName: 'LatencyTipPaid',
           args: { requestId, prover: t.relayerAddress },
           fromBlock: 0n,
         });
-        return claimed;
+        return paid;
       };
-      const { args: tipArgs } = await retryUntil(tipClaimed, 'latency tip claimed', 120, 2);
+      const { args: tipArgs } = await retryUntil(tipPaid, 'latency tip paid', 120, 2);
       expect(tipArgs.amount).toEqual(amount);
       const [claimed] = await t.l1.getContractEvents({
         address: t.vault,
@@ -86,7 +86,7 @@ describe('relay with a prover node', () => {
         args: { requestId, relayer: t.relayerAddress },
         fromBlock: 0n,
       });
-      expect(await t.aztecBalance(t.relayerAddress)).toEqual(relayerBalance + claimed.args.payment! + amount);
+      expect(await t.aztecBalance(t.relayerAddress)).toEqual(relayerBalance + claimed.args.payment!);
     },
     TIMEOUT,
   );

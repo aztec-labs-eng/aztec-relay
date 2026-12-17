@@ -56,18 +56,6 @@ struct RelayReceipt {
   uint96 ethPerFeeAsset;
 }
 
-enum Payout {
-  None,
-  Relay,
-  LatencyTip
-}
-
-struct HalfPaid {
-  Payout paid;
-  uint64 epoch;
-  uint8 indexInEpoch;
-}
-
 library RelayLib {
   function requestId(RelayRequest calldata _request) internal pure returns (bytes32) {
     return Hash.sha256ToField(abi.encode(_request));

@@ -39,7 +39,7 @@ so it rejects a request that repeats. A request costs at most `gasLimit * maxAzt
 | Term | Meaning |
 | --- | --- |
 | Credit message | The L1-to-L2 message with which the vault sends an app's deposit or remainder to the ledger. The ledger consumes it to add the amount to the app's balance. |
-| Request message | The L2-to-L1 message with which the ledger sends a request id to the vault. The vault consumes it to pay the relayer, pay the prover a latency tip, or refund the request. |
+| Request message | The L2-to-L1 message with which the ledger sends a request id to the vault. The vault consumes it to pay the relayer and any latency tip, or to refund the request. |
 | Precondition message | An L2-to-L1 message that the call itself consumes, as an exit does. The call cannot succeed until a proof puts it in the Outbox. |
 | Receipt | The gas used, base fee and AZTEC price of one call. `execute` records it for a later `claim`; `executeWithoutReceipt` returns it to `executeAndClaim`. It is not a message. |
 
@@ -69,15 +69,14 @@ is not in the figure. The dashed edge is the payment to the relayer.
    caller. It pays the relayer in one transfer. It adds each app's change to the app's remainder, a balance that
    the vault keeps for the app.
 5. **Refund.** If nobody claims a request, anyone can call `refund` on the vault after its last deadline, the later
-   of `deadline` and `latencyDeadline`, plus a claim window. The vault consumes the message and adds the unpaid part
-   of the request's maximum cost to the app's remainder. The window must be long enough for a proof to cover the
-   request, so that a relayer that executes just before the deadline can still claim.
+   of `deadline` and `latencyDeadline`, plus a claim window. The vault consumes the message, pays a latency tip that
+   a prover earned, and adds the rest of the request's maximum cost to the app's remainder. The window must be long
+   enough for a proof to cover the request, so that a relayer that executes just before the deadline can still claim.
 6. **Remainder.** Anyone can call `pushRemainder`, which sends an app's remainder to the ledger as another credit
    message. The app cannot withdraw on L1, because L1 cannot tell who controls an L2 app. To take funds out, the app
    calls `withdraw` on the ledger, which sends an L2-to-L1 message that the vault pays out.
 
-The vault keeps each app's remainder. Per request, it keeps only a record of the first payout of a request with a
-latency tip, until the second payout or the refund.
+The vault keeps each app's remainder, and nothing per request.
 
 ## Preconditions
 
@@ -94,7 +93,8 @@ A call with a precondition message waits for the proof of its epoch. An app that
 `latencyTip` and `latencyDeadline`. The first prover of the request's checkpoint gets `latencyTip` if its proof
 landed by `latencyDeadline`. The Rollup does not record when a proof lands, so the prover node sends its proof
 through the `ProofTimestamper`, which does. It also records the first checkpoint of each epoch that it proves, so the
-vault finds the request's checkpoint without the Rollup, which forgets old checkpoints.
+vault finds the request's checkpoint without the Rollup, which forgets old checkpoints. The vault settles the tip in
+the request's claim or refund: it pays the prover, or adds the tip to the app's remainder.
 
 A relayer with a prover node starts a partial epoch proof when the latency tips it covers pay for it.
 
@@ -119,7 +119,9 @@ payment    = gasPayment + request.relayTip
 change     = request.gasLimit * request.maxAztecPerGas - gasPayment
 ```
 
-The relayer gets `payment`, and the app's remainder gets `change`.
+The relayer gets `payment`, and the app's remainder gets `change`. A [latency tip](#latency-tips) goes to the first
+prover of the request's checkpoint if its proof landed by `latencyDeadline`, and to the app's remainder otherwise.
+When the relayer is that prover, the vault adds the tip to `payment`.
 
 `baseFee` is the block's base fee in wei. `ethPerFeeAsset` is the rollup's `getEthPerFeeAsset`: the price of one
 AZTEC in ETH, times 1e12. The executor reads both when the call runs, so execution fixes the payment in AZTEC.

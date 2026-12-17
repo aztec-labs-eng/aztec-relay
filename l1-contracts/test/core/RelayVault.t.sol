@@ -1,0 +1,194 @@
+// SPDX-License-Identifier: Apache-2.0
+pragma solidity >=0.8.27;
+
+import {IRollup, IRollupCore, SubmitEpochRootProofArgs} from "@aztec/core/interfaces/IRollup.sol";
+import {IOutbox} from "@aztec/core/interfaces/messagebridge/IOutbox.sol";
+import {ChainTips} from "@aztec/core/libraries/compressed-data/Tips.sol";
+import {Hash} from "@aztec/core/libraries/crypto/Hash.sol";
+import {Epoch} from "@aztec/core/libraries/TimeLib.sol";
+import {IHaveVersion} from "@aztec/governance/interfaces/IRegistry.sol";
+import {IRelayVault} from "@core/interfaces/IRelayVault.sol";
+import {ProofTimestamper} from "@core/ProofTimestamper.sol";
+import {RelayExecutor} from "@core/RelayExecutor.sol";
+import {Claim, Execution, OutboxWitness, RelayCall, RelayRequest} from "@core/RelayLib.sol";
+import {RelayVault} from "@core/RelayVault.sol";
+import {ERC20} from "@oz/token/ERC20/ERC20.sol";
+import {Test} from "forge-std/Test.sol";
+
+contract TestToken is ERC20 {
+  constructor() ERC20("Aztec", "AZTEC") {}
+
+  function mint(address _to, uint256 _amount) external {
+    _mint(_to, _amount);
+  }
+}
+
+contract NoopTarget {
+  fallback() external {}
+}
+
+contract RelayVaultTest is Test {
+  bytes32 internal constant APP = bytes32(uint256(1));
+  uint256 internal constant EPOCH = 2;
+  uint256 internal constant FIRST_CHECKPOINT = 65;
+  uint256 internal constant CHECKPOINT = FIRST_CHECKPOINT + 3;
+  uint256 internal constant CLAIM_WINDOW = 1 days;
+  uint128 internal constant LATENCY_TIP = 5e18;
+
+  address internal rollup = makeAddr("rollup");
+  address internal relayer = makeAddr("relayer");
+  address internal prover = makeAddr("prover");
+  TestToken internal token;
+  RelayExecutor internal executor;
+  ProofTimestamper internal timestamper;
+  RelayVault internal vault;
+  RelayCall internal relayCall;
+  OutboxWitness internal witness;
+
+  function setUp() public {
+    address outbox = makeAddr("outbox");
+    vm.etch(rollup, hex"00");
+    vm.etch(outbox, hex"00");
+    token = new TestToken();
+    vm.mockCall(rollup, abi.encodeWithSelector(IRollup.getFeeAsset.selector), abi.encode(token));
+    vm.mockCall(rollup, abi.encodeWithSelector(IRollup.getInbox.selector), abi.encode(makeAddr("inbox")));
+    vm.mockCall(rollup, abi.encodeWithSelector(IRollup.getOutbox.selector), abi.encode(outbox));
+    vm.mockCall(rollup, abi.encodeWithSelector(IHaveVersion.getVersion.selector), abi.encode(uint256(1)));
+    vm.mockCall(rollup, abi.encodeWithSelector(IRollup.getEthPerFeeAsset.selector), abi.encode(uint256(1e12)));
+    vm.mockCall(rollup, abi.encodeWithSelector(IRollup.getFirstProvenBy.selector, CHECKPOINT), abi.encode(prover));
+    vm.mockCall(outbox, abi.encodeWithSelector(IOutbox.consume.selector), "");
+    executor = new RelayExecutor(IRollup(rollup));
+    timestamper = new ProofTimestamper(IRollup(rollup));
+    vault = new RelayVault(executor, timestamper, bytes32(0), CLAIM_WINDOW);
+    token.mint(address(vault), 1e30);
+
+    relayCall.args = abi.encode(uint256(7));
+    RelayRequest storage request = relayCall.request;
+    request.app = APP;
+    request.target = address(new NoopTarget());
+    request.argsHash = Hash.sha256ToField(relayCall.args);
+    request.gasLimit = 100_000;
+    request.maxAztecPerGas = 1e12;
+    request.relayTip = 1e18;
+    request.deadline = uint64(block.timestamp + 600);
+    request.latencyTip = LATENCY_TIP;
+    request.latencyDeadline = uint64(block.timestamp + 300);
+    witness.epoch = Epoch.wrap(EPOCH);
+    witness.leafIndex = ((CHECKPOINT - FIRST_CHECKPOINT) << 1) | 1;
+    for (uint256 i = 0; i < 6; i++) {
+      witness.path.push(bytes32(i));
+    }
+  }
+
+  function test_paysTheLatencyTipToTheFirstProver() public {
+    _prove();
+    vm.expectEmit(address(vault));
+    emit IRelayVault.LatencyTipPaid(Hash.sha256ToField(abi.encode(relayCall.request)), prover, LATENCY_TIP);
+    uint256 payment = _executeAndClaim();
+    assertEq(payment, relayCall.request.relayTip);
+    assertEq(token.balanceOf(relayer), payment);
+    assertEq(token.balanceOf(prover), LATENCY_TIP);
+    assertEq(vault.remainders(APP), _maxGasPayment());
+  }
+
+  function test_addsTheLatencyTipToThePaymentOfTheFirstProver() public {
+    vm.mockCall(rollup, abi.encodeWithSelector(IRollup.getFirstProvenBy.selector, CHECKPOINT), abi.encode(relayer));
+    _prove();
+    vm.expectEmit(address(vault));
+    emit IRelayVault.Claimed(
+      Hash.sha256ToField(abi.encode(relayCall.request)), relayer, relayCall.request.relayTip + LATENCY_TIP
+    );
+    uint256 payment = _executeAndClaim();
+    assertEq(payment, relayCall.request.relayTip + LATENCY_TIP);
+    assertEq(token.balanceOf(relayer), payment);
+  }
+
+  function test_returnsALateLatencyTipToTheApp() public {
+    vm.warp(relayCall.request.latencyDeadline + 1);
+    _prove();
+    _executeAndClaim();
+    assertEq(token.balanceOf(prover), 0);
+    assertEq(vault.remainders(APP), _maxGasPayment() + LATENCY_TIP);
+  }
+
+  function test_returnsTheLatencyTipToTheAppWithoutARecordedProof() public {
+    _executeAndClaim();
+    assertEq(token.balanceOf(prover), 0);
+    assertEq(vault.remainders(APP), _maxGasPayment() + LATENCY_TIP);
+  }
+
+  function test_returnsTheLatencyTipOfAZeroProverToTheApp() public {
+    vm.mockCall(rollup, abi.encodeWithSelector(IRollup.getFirstProvenBy.selector, CHECKPOINT), abi.encode(address(0)));
+    _prove();
+    _executeAndClaim();
+    assertEq(vault.remainders(APP), _maxGasPayment() + LATENCY_TIP);
+  }
+
+  function test_aClaimPaysTheLatencyTip() public {
+    vm.prank(relayer);
+    executor.execute(relayCall);
+    _prove();
+    Claim[] memory claims = new Claim[](1);
+    claims[0] = Claim(relayCall.request, witness);
+    vm.prank(relayer);
+    vault.claim(claims);
+    assertEq(token.balanceOf(relayer), relayCall.request.relayTip);
+    assertEq(token.balanceOf(prover), LATENCY_TIP);
+  }
+
+  function test_aRefundPaysAnEarnedLatencyTipToTheFirstProver() public {
+    _prove();
+    vm.warp(relayCall.request.deadline + CLAIM_WINDOW + 1);
+    vault.refund(relayCall.request, witness);
+    assertEq(token.balanceOf(prover), LATENCY_TIP);
+    assertEq(vault.remainders(APP), _maxGasPayment() + relayCall.request.relayTip);
+  }
+
+  function test_aRefundByTheFirstProverPaysItTheLatencyTip() public {
+    _prove();
+    vm.warp(relayCall.request.deadline + CLAIM_WINDOW + 1);
+    vm.prank(prover);
+    vault.refund(relayCall.request, witness);
+    assertEq(token.balanceOf(prover), LATENCY_TIP);
+    assertEq(vault.remainders(APP), _maxGasPayment() + relayCall.request.relayTip);
+  }
+
+  function test_namesTheFirstProverOnlyForAnEarnedLatencyTip() public {
+    assertEq(vault.latencyTipProver(relayCall.request, witness), address(0));
+    _prove();
+    assertEq(vault.latencyTipProver(relayCall.request, witness), prover);
+    relayCall.request.latencyTip = 0;
+    assertEq(vault.latencyTipProver(relayCall.request, witness), address(0));
+  }
+
+  function test_aRefundReturnsAnUnearnedLatencyTipToTheApp() public {
+    vm.warp(relayCall.request.deadline + CLAIM_WINDOW + 1);
+    vault.refund(relayCall.request, witness);
+    assertEq(vault.remainders(APP), _maxGasPayment() + relayCall.request.relayTip + LATENCY_TIP);
+  }
+
+  function _prove() internal {
+    vm.mockCall(
+      rollup,
+      abi.encodeWithSelector(IRollup.getTips.selector),
+      abi.encode(ChainTips({pending: CHECKPOINT, proven: FIRST_CHECKPOINT - 1}))
+    );
+    vm.mockCall(rollup, abi.encodeWithSelector(IRollupCore.submitEpochRootProof.selector), "");
+    vm.mockCall(
+      rollup, abi.encodeWithSelector(IRollup.getEpochForCheckpoint.selector, FIRST_CHECKPOINT), abi.encode(EPOCH)
+    );
+    SubmitEpochRootProofArgs memory args;
+    args.start = FIRST_CHECKPOINT;
+    args.end = CHECKPOINT;
+    timestamper.submitEpochRootProof(args);
+  }
+
+  function _executeAndClaim() internal returns (uint256) {
+    vm.prank(relayer);
+    return vault.executeAndClaim(Execution(relayCall, witness));
+  }
+
+  function _maxGasPayment() internal view returns (uint256) {
+    return uint256(relayCall.request.gasLimit) * relayCall.request.maxAztecPerGas;
+  }
+}

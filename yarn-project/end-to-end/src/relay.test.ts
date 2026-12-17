@@ -10,6 +10,7 @@ import {
   type RelayRequestParams,
   computeRequestId,
   gasPayment,
+  lastDeadline,
   maxCost,
   maxGasPayment,
   requestMessageLeaf,
@@ -17,11 +18,10 @@ import {
   toRelayCall,
   toRelayRequest,
 } from '@aztec-relay/relay-lib';
-import { FlashbotsSubmitter, type Relayer, loadExecuted } from '@aztec-relay/relayer';
+import { FlashbotsSubmitter, type Relayer, loadState } from '@aztec-relay/relayer';
 
 import { randomBytes } from 'node:crypto';
 import {
-  type Address,
   type Hex,
   concat,
   custom,
@@ -84,6 +84,18 @@ describe('relay', () => {
     salt: randomField(),
     ...overrides,
   });
+
+  const mockProverNode = () => {
+    const started: number[] = [];
+    const node = {
+      startProof: (epoch: number) => {
+        started.push(epoch);
+        return Promise.resolve('job');
+      },
+      getJobs: () => Promise.resolve([]),
+    };
+    return { node, started };
+  };
 
   const isSwept = (params: RelayRequestParams) =>
     t.l1.readContract({
@@ -318,7 +330,7 @@ describe('relay', () => {
     const endpoint = custom({
       request: ({ params: [raw] }: { params: [Hex] }) => {
         const hash = keccak256(raw);
-        held = { raw, recorded: loadExecuted(statePath).some(({ l1TxHash }) => l1TxHash === hash) };
+        held = { raw, recorded: loadState(statePath).executed.some(({ l1TxHash }) => l1TxHash === hash) };
         return Promise.resolve(hash);
       },
     });
@@ -442,15 +454,6 @@ describe('relay', () => {
     await retryUntil(() => isSwept(sent.params), 'request executed', { deadline: backoffEnd }, 0.5);
   });
 
-  const claimLatencyTip = async (sent: SentRequest, account: Address) =>
-    ({
-      address: t.vault,
-      abi: [...RelayVaultAbi, ...OutboxAbi],
-      functionName: 'claimLatencyTips',
-      args: [[{ request: sent.request, outbox: await t.outboxWitness(sent.receipt.txHash, sent.id) }]],
-      account,
-    }) as const;
-
   const executeAndClaim = async ({ request, params, receipt, id }: SentRequest) =>
     ({
       address: t.vault,
@@ -459,67 +462,52 @@ describe('relay', () => {
       args: [{ call: toRelayCall(request, params.args), outbox: await t.outboxWitness(receipt.txHash, id) }],
     }) as const;
 
-  it('latency tip refund', async () => {
+  it('latency tip', async () => {
     const balance = await t.ledgerBalance();
 
-    const prover = t.l1.account.address;
-    const latencyDeadline = (await t.l1Time()) + 300n;
-    const sent = await t.requestRelay(await sweepParams({ latencyTip: LATENCY_TIP, latencyDeadline }));
+    const prover = t.relayerAddress;
+    const sent = await t.requestRelay(
+      await sweepParams({ latencyTip: LATENCY_TIP, latencyDeadline: (await t.l1Time()) + 300n }),
+    );
     expect(await t.ledgerBalance()).toEqual(balance - maxCost(sent.request));
     await t.proveAs(prover);
-    await expect(t.l1.simulateContract(await claimLatencyTip(sent, prover))).rejects.toThrow(/NotProvenInTime/);
     await t.timestampProvenTip();
 
-    await expect(t.l1.simulateContract(await claimLatencyTip(sent, t.relayerAddress))).rejects.toThrow(
-      /NotFirstProver/,
-    );
-
-    await t.sendL1(await t.l1.writeContract(await executeAndClaim(sent)));
-    await expect(t.l1.simulateContract(await executeAndClaim(sent))).rejects.toThrow(/AlreadyPaid/);
+    const proverBalance = await t.aztecBalance(prover);
     const remainder = await t.remainder();
-
-    await t.warpL1To(latencyDeadline + 1n);
-    const { result } = await t.l1.simulateContract(await claimLatencyTip(sent, prover));
-    expect(result).toEqual(LATENCY_TIP);
-    await expect(t.l1.simulateContract(await refund(sent))).rejects.toThrow(/RefundTooEarly/);
-
-    await t.warpL1To(sent.request.deadline + CLAIM_WINDOW + 1n);
-    await t.sendL1(await t.l1.writeContract(await refund(sent)));
-    expect(await t.remainder()).toEqual(remainder + LATENCY_TIP);
-    await expect(t.l1.simulateContract(await refund(sent))).rejects.toThrow(/Outbox__AlreadyNullified/);
-    await expect(t.l1.simulateContract(await claimLatencyTip(sent, prover))).rejects.toThrow(
-      /Outbox__AlreadyNullified/,
-    );
+    const { logs } = await t.sendL1(await t.l1.writeContract(await executeAndClaim(sent)));
+    const [claimed] = parseEventLogs({ abi: RelayVaultAbi, eventName: 'Claimed', logs });
+    const [paid] = parseEventLogs({ abi: RelayVaultAbi, eventName: 'LatencyTipPaid', logs });
+    expect(paid.args).toEqual({ requestId: sent.id, prover, amount: LATENCY_TIP });
+    expect(await t.aztecBalance(prover)).toEqual(proverBalance + LATENCY_TIP);
+    expect(await t.remainder()).toEqual(remainder + maxGasPayment(sent.request) + RELAY_TIP - claimed.args.payment);
   });
 
-  it('latency tip before the relay payout', async () => {
-    const prover = t.l1.account.address;
+  it('latency tip refund', async () => {
+    const prover = t.relayerAddress;
     const sent = await t.requestRelay(
       await sweepParams({ latencyTip: LATENCY_TIP, latencyDeadline: (await t.l1Time()) + 300n }),
     );
     await t.proveAs(prover);
     await t.timestampProvenTip();
+    await expect(t.l1.simulateContract(await refund(sent))).rejects.toThrow(/RefundTooEarly/);
 
-    await t.sendL1(await t.l1.writeContract(await claimLatencyTip(sent, prover)));
-    await expect(t.l1.simulateContract(await claimLatencyTip(sent, prover))).rejects.toThrow(/AlreadyPaid/);
-    const { result } = await t.l1.simulateContract(await executeAndClaim(sent));
-    expect(result).toBeGreaterThan(0n);
-
+    const proverBalance = await t.aztecBalance(prover);
     const remainder = await t.remainder();
     await t.warpL1To(sent.request.deadline + CLAIM_WINDOW + 1n);
     await t.sendL1(await t.l1.writeContract(await refund(sent)));
+    expect(await t.aztecBalance(prover)).toEqual(proverBalance + LATENCY_TIP);
     expect(await t.remainder()).toEqual(remainder + maxGasPayment(sent.request) + RELAY_TIP);
+    await expect(t.l1.simulateContract(await refund(sent))).rejects.toThrow(/Outbox__AlreadyNullified/);
     await expect(t.l1.simulateContract(await executeAndClaim(sent))).rejects.toThrow(/Outbox__AlreadyNullified/);
   });
 
   it('latency tip proven late', async () => {
-    const prover = t.l1.account.address;
     const sent = await t.requestRelay(
       await sweepParams({ latencyTip: LATENCY_TIP, latencyDeadline: await t.l1Time() }),
     );
-    await t.proveAs(prover);
+    await t.proveAs(t.relayerAddress);
     await t.timestampProvenTip();
-    await expect(t.l1.simulateContract(await claimLatencyTip(sent, prover))).rejects.toThrow(/NotProvenInTime/);
 
     const remainder = await t.remainder();
     await t.warpL1To(sent.request.deadline + CLAIM_WINDOW + 1n);
@@ -531,14 +519,7 @@ describe('relay', () => {
     const amount = await t.proofLatencyTip();
     await t.deposit(amount);
     await t.proveAs(t.l1.account.address);
-    const started: number[] = [];
-    const node = {
-      startProof: (epoch: number) => {
-        started.push(epoch);
-        return Promise.resolve('job');
-      },
-      getJobs: () => Promise.resolve([]),
-    };
+    const { node, started } = mockProverNode();
     const statePath = t.newStatePath();
     relayer = t.startRelayer({ statePath, prover: { node, provingCostPerCheckpoint: amount, provingSeconds: 60n } });
     const sent = await t.requestRelay(
@@ -553,6 +534,47 @@ describe('relay', () => {
     relayer = t.startRelayer({ statePath, prover: { node, provingCostPerCheckpoint: 0n, provingSeconds: 60n } });
     await retryUntil(() => Promise.resolve(started.length > 0), 'proof started', 60, 0.5);
     expect(started).toHaveLength(1);
+  });
+
+  it('refunds a latency tip that no relayer can claim', async () => {
+    const amount = await t.proofLatencyTip();
+    await t.deposit(amount);
+    await t.proveAs(t.l1.account.address);
+    const { node, started } = mockProverNode();
+    relayer = t.startRelayer({ prover: { node, provingCostPerCheckpoint: 0n, provingSeconds: 60n } });
+    const params = await sweepParams({
+      relayTip: 0n,
+      latencyTip: amount,
+      latencyDeadline: (await t.l1Time()) + 600n,
+    });
+    await t.sendL1(
+      await t.l1.writeContract({
+        address: t.sweeper,
+        abi: MockSweeperAbi,
+        functionName: 'sweep',
+        args: [slice(params.args, 0, 32)],
+      }),
+    );
+    const sent = await t.requestRelay(params);
+    await retryUntil(() => Promise.resolve(started.length > 0), 'proof started', 60, 0.5);
+    await t.proveAs(t.relayerAddress);
+    await t.timestampProvenTip();
+
+    const remainder = await t.remainder();
+    await t.warpL1To(lastDeadline(sent.request) + CLAIM_WINDOW + 1n);
+    const tipPaid = async () => {
+      const [paid] = await t.l1.getContractEvents({
+        address: t.vault,
+        abi: RelayVaultAbi,
+        eventName: 'LatencyTipPaid',
+        args: { requestId: sent.id, prover: t.relayerAddress },
+        fromBlock: 0n,
+      });
+      return paid;
+    };
+    const { args } = await retryUntil(tipPaid, 'latency tip refunded', 60, 0.5);
+    expect(args.amount).toEqual(amount);
+    expect(await t.remainder()).toEqual(remainder + maxGasPayment(sent.request));
   });
 
   it('refund', async () => {
@@ -644,11 +666,11 @@ describe('relay', () => {
     const sent = await t.requestRelay(await sweepParams());
     await retryUntil(() => isSwept(sent.params), 'request executed', 60, 0.5);
     // The relayer can also run an unproven request of an earlier test.
-    expect(loadExecuted(statePath).map(({ request }) => computeRequestId(request))).toContain(sent.id);
+    expect(loadState(statePath).executed.map(({ request }) => computeRequestId(request))).toContain(sent.id);
 
     // The warp's L1 block comes with an empty checkpoint, which fails on an unproven chain, so the test mines it.
     await t.warpL1To(sent.request.deadline + CLAIM_WINDOW + 1n);
     await t.mineL1Block();
-    await retryUntil(() => Promise.resolve(loadExecuted(statePath).length === 0), 'record deleted', 60, 0.5);
+    await retryUntil(() => Promise.resolve(loadState(statePath).executed.length === 0), 'record deleted', 60, 0.5);
   });
 });

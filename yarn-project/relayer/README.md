@@ -33,19 +33,18 @@ chain it sends through `L1_RPC_URL` to the public mempool.
 ## Latency tips
 
 A relay request can carry a latency tip, which the vault pays to the first prover of its checkpoint if the proof lands by
-`latencyDeadline`. With a prover node, the relayer starts a partial epoch proof once the tips it covers pay for its gas
-and `PROVING_COST_PER_CHECKPOINT`. It skips a tip with less than `PROVING_SECONDS` to its deadline, or one that does
-not pay for its own claim. It runs one proof at a time, at most one per `PROVING_SECONDS`, and claims the tips once the
-proof lands.
+`latencyDeadline`. The tip comes with the request's claim or refund. With a prover node, the relayer starts a partial
+epoch proof once the tips it covers pay for its gas and `PROVING_COST_PER_CHECKPOINT`. It skips a tip with less than
+`PROVING_SECONDS` to its deadline, or one that does not pay for a refund. It runs one proof at a time, at most one per
+`PROVING_SECONDS`. It keeps the tips its proofs cover in `RELAYER_STATE_PATH`, and refunds a request whose tip it
+earned once the claim window has passed without a claim. It runs such a request itself only if the payment without
+the tip covers the run's cost, less the refund that the run saves.
 
 Set on the prover node:
 
 - `PROVER_ID`: the relayer's L1 address.
 - `PROVER_NODE_PROOF_SUBMISSION_TARGET_ADDRESS`: the vault's `TIMESTAMPER`, which records when a proof lands. A proof
   sent straight to the Rollup earns a tip only if a later proof of its epoch goes through the `TIMESTAMPER` by the
-  tip's deadline.
+  tip's deadline, before the request's claim or refund.
 - `PROVER_NODE_DISABLE_FULL_EPOCH_PROVING`, optional: the node proves only what the relayer asks for.
-
-The relayer keeps tips in memory. After a restart it finds those of unproven blocks again, but loses one whose proof
-landed before the restart and whose claim did not.
 

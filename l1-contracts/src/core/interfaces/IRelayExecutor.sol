@@ -15,8 +15,6 @@ interface IRelayExecutor {
 
   function execute(RelayCall calldata _call) external returns (uint256 gasPayment);
 
-  function executeWithoutReceipt(RelayCall calldata _call) external returns (uint256 gasPayment);
-
   function receipts(bytes32 _requestId) external view returns (address relayer, uint96 gasPayment);
 
   function ROLLUP() external view returns (IRollup);

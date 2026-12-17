@@ -158,6 +158,13 @@ contract RelayVaultTest is Test {
     assertEq(token.balanceOf(relayer), gasPayment + relayCall.request.relayTip);
   }
 
+  function test_aRequestThatWasExecutedAndClaimedCannotRunAgain() public {
+    _executeAndClaim();
+    vm.prank(makeAddr("other relayer"));
+    vm.expectRevert(IRelayExecutor.AlreadyExecuted.selector);
+    executor.execute(relayCall);
+  }
+
   function test_aRefundPaysAnEarnedLatencyTipToTheFirstProver() public {
     _prove();
     vm.warp(relayCall.request.deadline + vault.CLAIM_WINDOW() + 1);

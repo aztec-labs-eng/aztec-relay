@@ -69,7 +69,7 @@ contract RelayVault is IRelayVault {
     RelayRequest calldata request = _execution.call.request;
     bytes32 id = RelayLib.requestId(request);
     _consume(id, _execution.outbox);
-    payment = _settle(id, request, _execution.outbox, EXECUTOR.executeWithoutReceipt(_execution.call));
+    payment = _settle(id, request, _execution.outbox, EXECUTOR.execute(_execution.call));
     AZTEC.safeTransfer(msg.sender, payment);
   }
 

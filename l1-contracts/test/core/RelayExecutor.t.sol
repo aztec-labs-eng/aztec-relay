@@ -103,34 +103,17 @@ contract RelayExecutorTest is Test {
 
   function test_revertsOnARequestThatAlreadyRan() public {
     executor.execute(relayCall);
-    vm.startPrank(makeAddr("other relayer"));
+    vm.prank(makeAddr("other relayer"));
     vm.expectRevert(IRelayExecutor.AlreadyExecuted.selector);
     executor.execute(relayCall);
-    vm.expectRevert(IRelayExecutor.AlreadyExecuted.selector);
-    executor.executeWithoutReceipt(relayCall);
   }
 
   function test_aTargetCannotRunItsOwnRequestDuringTheCall() public {
     ReenteringTarget reentering = new ReenteringTarget();
     relayCall.request.target = address(reentering);
-    bytes[2] memory calls =
-      [abi.encodeCall(executor.execute, (relayCall)), abi.encodeCall(executor.executeWithoutReceipt, (relayCall))];
-    for (uint256 i = 0; i < calls.length; i++) {
-      reentering.setCall(calls[i]);
-      executor.executeWithoutReceipt(relayCall);
-      assertEq(reentering.result(), abi.encodeWithSelector(IRelayExecutor.InsufficientGas.selector));
-    }
-  }
-
-  function test_executeWithoutReceiptRecordsNoReceipt() public {
-    vm.fee(7);
-    relayCall.request.maxAztecPerGas = 1e18;
-    vm.expectEmit(true, false, false, false, address(executor));
-    emit IRelayExecutor.CallExecuted(_id(), 0);
-    uint256 payment = executor.executeWithoutReceipt(relayCall);
-    (address relayer,) = executor.receipts(_id());
-    assertGt(payment, 0);
-    assertEq(relayer, address(0));
+    reentering.setCall(abi.encodeCall(executor.execute, (relayCall)));
+    executor.execute(relayCall);
+    assertEq(reentering.result(), abi.encodeWithSelector(IRelayExecutor.InsufficientGas.selector));
   }
 
   function _id() internal view returns (bytes32) {

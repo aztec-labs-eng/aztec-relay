@@ -10,7 +10,7 @@ identifies them. The app funds relays on L1, and the relayer is paid on L1, in A
 | `RelayVault` | L1 | Holds the AZTEC that each app deposits. Pays claims, latency tips and refunds. |
 | `RelayLedger` | L2 | Keeps each app's balance. Sends each request to the vault as an L2-to-L1 message. |
 | `ProofTimestamper` | L1 | Holds no funds. Passes each epoch proof on to the Rollup, and records when the proof landed. |
-| `RelayExecutor` | L1 | Holds no funds. Runs each call, measures the gas that it used and prices it in AZTEC. `execute` records the payment and the relayer as the request's receipt, in one slot; `executeWithoutReceipt` only returns the payment. |
+| `RelayExecutor` | L1 | Holds no funds. Runs each call, measures the gas that it used and prices it in AZTEC. Records the payment and the relayer as the request's receipt, in one slot, and never runs a request that has one. |
 
 ## Request
 
@@ -41,7 +41,7 @@ so it rejects a request that repeats. A request costs at most `gasLimit * maxAzt
 | Credit message | The L1-to-L2 message with which the vault sends an app's deposit or remainder to the ledger. The ledger consumes it to add the amount to the app's balance. |
 | Request message | The L2-to-L1 message with which the ledger sends a request id to the vault. The vault consumes it to pay the relayer and any latency tip, or to refund the request. |
 | Precondition message | An L2-to-L1 message that the call itself consumes, as an exit does. The call cannot succeed until a proof puts it in the Outbox. |
-| Receipt | The relayer that ran a request and its gas payment in AZTEC. `execute` records it for a later `claim`. It is not a message. |
+| Receipt | The relayer that ran a request and its gas payment in AZTEC. A later `claim` pays against it, and it prevents re-execution. It is not a message. |
 
 ## Flow
 
@@ -102,15 +102,16 @@ A relayer with a prover node starts a partial epoch proof when the latency tips 
 ## Receipts
 
 A call can run before a proof puts its request message in the Outbox, so the vault pays the relayer later, against
-a receipt. A receipt names the one relayer that can claim the request, and its gas payment. A request gets only one
-receipt. Otherwise a second relayer could run the call again for less gas, and claim first.
+a receipt. A receipt names the one relayer that can claim the request, and its gas payment. A receipt also
+prevents re-execution: the executor rejects a request that has one. Otherwise a second relayer could run the call again
+and take the payment, and the relayer whose run is not paid would lose its gas.
 
 If the request's block is dropped or pruned, the request message never reaches the Outbox, and the relayer is paid
 only if the app sends the same request again. This risk is accepted. Once sequencers relay, the proposer and the
 relayer are likely to be the same entity, and the risk will goes away.
 
-When the request message is already in the Outbox, `executeAndClaim` runs and pays in one transaction. It calls the
-executor's `executeWithoutReceipt`, which records no receipt.
+When the request message is already in the Outbox, `executeAndClaim` runs and pays in one transaction. It leaves a
+receipt too, in the vault's name, only to prevent re-execution.
 
 ## Payment
 

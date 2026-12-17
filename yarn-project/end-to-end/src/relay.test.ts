@@ -116,6 +116,8 @@ describe('relay', () => {
       })
     ).length > 0;
 
+  const warpNearRefund = (sent: SentRequest) => t.warpL1To(lastDeadline(sent.request) + CLAIM_WINDOW - 1800n);
+
   const refund = async (sent: SentRequest) =>
     ({
       address: t.vault,
@@ -137,6 +139,7 @@ describe('relay', () => {
     expect(await t.aztecBalance(t.relayerAddress)).toEqual(relayerBalance);
 
     await t.prove(sent.receipt);
+    await warpNearRefund(sent);
     await retryUntil(async () => (await t.aztecBalance(t.relayerAddress)) > relayerBalance, 'claimed', 60, 0.5);
 
     const [executed] = await t.l1.getContractEvents({
@@ -157,6 +160,47 @@ describe('relay', () => {
     expect(gasCost).toBeLessThan(maxGasPayment(sent.request));
     expect(await t.aztecBalance(t.relayerAddress)).toEqual(relayerBalance + gasCost + sent.request.relayTip);
     expect(await t.remainder()).toEqual(remainder + maxGasPayment(sent.request) - gasCost);
+  });
+
+  it('claims a batch of 10, or fewer an hour before a refund opens', async () => {
+    const batchParams: RelayRequestParams[] = [];
+    for (let i = 0; i < 10; i++) {
+      batchParams.push(await sweepParams({ deadline: (await t.l1Time()) + 3600n }));
+    }
+    await t.deposit(
+      batchParams.reduce((sum, params) => sum + params.gasLimit * params.maxAztecPerGas + params.relayTip, 0n),
+    );
+    relayer = t.startRelayer();
+    const runAndProve = async (params: RelayRequestParams[]) => {
+      const sent: SentRequest[] = [];
+      for (const p of params) {
+        sent.push(await t.requestRelay(p));
+      }
+      await retryUntil(async () => (await Promise.all(params.map(isSwept))).every(Boolean), 'executed', 120, 0.5);
+      await t.prove(sent.at(-1)!.receipt);
+      return sent;
+    };
+
+    const held = await runAndProve(batchParams.slice(0, 9));
+    await sleep(3000);
+    expect((await Promise.all(held.map(isClaimed))).some(Boolean)).toBe(false);
+
+    const [tenth] = await runAndProve(batchParams.slice(9));
+    await retryUntil(() => isClaimed(tenth), 'batch claimed', 60, 0.5);
+    const batch = await t.l1.getContractEvents({
+      address: t.vault,
+      abi: RelayVaultAbi,
+      eventName: 'Claimed',
+      args: { requestId: [...held, tenth].map(({ id }) => id), relayer: t.relayerAddress },
+      fromBlock: 0n,
+    });
+    expect(batch.map(({ transactionHash }) => transactionHash)).toEqual(Array(10).fill(batch[0].transactionHash));
+
+    const [last] = await runAndProve([await sweepParams()]);
+    await sleep(3000);
+    expect(await isClaimed(last)).toBe(false);
+    await warpNearRefund(last);
+    await retryUntil(() => isClaimed(last), 'claimed before its refund opens', 60, 0.5);
   });
 
   it('every size', async () => {
@@ -198,6 +242,7 @@ describe('relay', () => {
     // The executor runs only the arguments of the request's hash, and a claim pays only for the request's id, so the
     // ledger and L1 hashed the same bytes.
     await t.prove(sent.at(-1)!.receipt);
+    await warpNearRefund(sent[0]);
     const claimed = () =>
       t.l1.getContractEvents({
         address: t.vault,
@@ -258,6 +303,7 @@ describe('relay', () => {
     expect(await t.l1.getTransactionCount({ address: t.relayerAddress })).toEqual(nonce + 1);
 
     await t.prove(sent.receipt);
+    await warpNearRefund(sent);
     await retryUntil(async () => (await t.aztecBalance(t.relayerAddress)) > relayerBalance, 'claimed', 60, 0.5);
   });
 
@@ -310,6 +356,7 @@ describe('relay', () => {
 
     // The request is now in a proven block, so the scan cannot find it, and the claim can only come from the file.
     await t.prove(sent.receipt);
+    await warpNearRefund(sent);
     relayer = t.startRelayer({ statePath });
     await retryUntil(() => isClaimed(sent), 'claimed', 60, 0.5);
 
@@ -348,6 +395,7 @@ describe('relay', () => {
     await t.sendL1(await t.l1.sendRawTransaction({ serializedTransaction: raw }));
     expect(await isSwept(sent.params)).toBe(true);
     await t.prove(sent.receipt);
+    await warpNearRefund(sent);
     relayer = t.startRelayer({ statePath });
     await retryUntil(() => isClaimed(sent), 'claimed', 60, 0.5);
   });

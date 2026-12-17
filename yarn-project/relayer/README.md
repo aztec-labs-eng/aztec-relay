@@ -30,6 +30,9 @@ yarn workspace @aztec-relay/relayer start
 On mainnet the relayer sends through Flashbots Protect, which drops a transaction that would revert. On any other
 chain it sends through `L1_RPC_URL` to the public mempool.
 
+The relayer claims its payments in batches, to share the transaction's fixed cost. It holds them until 10 are proven,
+or until one of them is an hour from its refund.
+
 ## Latency tips
 
 A relay request can carry a latency tip, which the vault pays to the first prover of its checkpoint if the proof lands by

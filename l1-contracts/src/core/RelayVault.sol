@@ -17,6 +17,7 @@ contract RelayVault is IRelayVault {
 
   bytes32 internal constant ZERO_SECRET_HASH = 0x1f8eff65d91ed781c2e7a28a2ff99b7f7506b7293121b5ffcf3cd339c84d2250;
   uint256 internal constant EPOCH_OUT_HASH_TREE_HEIGHT = 5;
+  uint256 public constant CLAIM_WINDOW = 1 days;
 
   IERC20 public immutable AZTEC;
   IRollup public immutable ROLLUP;
@@ -25,12 +26,11 @@ contract RelayVault is IRelayVault {
   IRelayExecutor public immutable EXECUTOR;
   IProofTimestamper public immutable TIMESTAMPER;
   uint256 public immutable VERSION;
-  uint256 public immutable CLAIM_WINDOW;
   bytes32 public immutable LEDGER;
 
   mapping(bytes32 app => uint256 amount) public remainders;
 
-  constructor(IRelayExecutor _executor, IProofTimestamper _timestamper, bytes32 _ledger, uint256 _claimWindow) {
+  constructor(IRelayExecutor _executor, IProofTimestamper _timestamper, bytes32 _ledger) {
     IRollup rollup = _executor.ROLLUP();
     require(address(_timestamper.ROLLUP()) == address(rollup), RollupMismatch());
     AZTEC = rollup.getFeeAsset();
@@ -40,7 +40,6 @@ contract RelayVault is IRelayVault {
     VERSION = rollup.getVersion();
     EXECUTOR = _executor;
     TIMESTAMPER = _timestamper;
-    CLAIM_WINDOW = _claimWindow;
     LEDGER = _ledger;
   }
 

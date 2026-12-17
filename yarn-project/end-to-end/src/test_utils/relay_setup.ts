@@ -73,11 +73,11 @@ const PROVER_ACCOUNT_INDEX = 2;
 const RELAYER_ACCOUNT_INDEX = 3;
 export const L1_POLLING_INTERVAL_MS = 250;
 
-export const CLAIM_WINDOW = 3600n;
+export const CLAIM_WINDOW = 86_400n;
 export const RELAY_TIP = 100n * 10n ** 18n;
 const LATENCY_TIP_GAS = 3_000_000n;
 
-const FUNDING = 12_000n * 10n ** 18n;
+const FUNDING = 16_000n * 10n ** 18n;
 
 async function mined(l1: ExtendedViemWalletClient, hash: Hex): Promise<TransactionReceipt> {
   const receipt = await l1.waitForTransactionReceipt({ hash });
@@ -149,12 +149,7 @@ export class RelaySetup {
       deployer: app,
     });
     const ledgerAddress = await ledgerDeployment.getAddress();
-    const deployed = await deploy(RelayVaultAbi, RelayVaultBytecode, [
-      executor,
-      timestamper,
-      ledgerAddress.toString(),
-      CLAIM_WINDOW,
-    ]);
+    const deployed = await deploy(RelayVaultAbi, RelayVaultBytecode, [executor, timestamper, ledgerAddress.toString()]);
     expect(isAddressEqual(deployed, vault)).toBe(true);
     const { contract: ledger } = await ledgerDeployment.send({ from: app });
     expect(ledger.address).toEqual(ledgerAddress);

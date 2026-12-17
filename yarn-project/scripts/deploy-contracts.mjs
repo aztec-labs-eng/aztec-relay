@@ -37,7 +37,6 @@ function env(name) {
 const l1RpcUrl = env('L1_RPC_URL');
 const l2RpcUrl = env('L2_RPC_URL');
 const deployerKey = env('DEPLOYER_PRIVATE_KEY');
-const claimWindow = BigInt(process.env.CLAIM_WINDOW ?? '86400');
 const phase = process.env.DEPLOY_PHASE ?? process.argv[2] ?? 'all';
 const mintFeeJuice = (process.env.MINT_FEE_JUICE ?? 'true') !== 'false';
 const stateDir = process.env.STATE_DIR ?? '.deploy-state';
@@ -102,19 +101,17 @@ if (phase === 'l1' || phase === 'all') {
     console.log('Predicted RelayVault:', predictedVault, '(nonce:', nonce.toString() + ')');
     console.log('Computed RelayLedger:', ledgerAddress);
 
-    console.log('Deploying RelayVault with CLAIM_WINDOW =', claimWindow.toString(), '...');
+    console.log('Deploying RelayVault...');
     const deployedVault = await deployL1(RelayVaultAbi, RelayVaultBytecode, [
       state.executor,
       state.timestamper,
       ledgerAddress,
-      claimWindow,
     ]);
     if (!isAddressEqual(deployedVault, predictedVault)) {
       throw new Error(`Vault address mismatch: expected ${predictedVault}, got ${deployedVault}`);
     }
     state.vault = deployedVault;
     state.ledgerAddress = ledgerAddress;
-    state.claimWindow = claimWindow.toString();
     state.rollup = rollup;
     saveState(state);
     console.log('RelayVault:', state.vault);
@@ -225,7 +222,6 @@ if (phase === 'l2' || phase === 'all') {
       timestamper: state.timestamper,
       vault: state.vault,
       ledger: state.ledgerAddress,
-      claimWindow: state.claimWindow,
     });
   } finally {
     await wallet.stop();

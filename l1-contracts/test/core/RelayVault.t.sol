@@ -32,7 +32,6 @@ contract RelayVaultTest is Test {
   uint256 internal constant EPOCH = 2;
   uint256 internal constant FIRST_CHECKPOINT = 65;
   uint256 internal constant CHECKPOINT = FIRST_CHECKPOINT + 3;
-  uint256 internal constant CLAIM_WINDOW = 1 days;
   uint128 internal constant LATENCY_TIP = 5e18;
 
   address internal rollup = makeAddr("rollup");
@@ -59,7 +58,7 @@ contract RelayVaultTest is Test {
     vm.mockCall(outbox, abi.encodeWithSelector(IOutbox.consume.selector), "");
     executor = new RelayExecutor(IRollup(rollup));
     timestamper = new ProofTimestamper(IRollup(rollup));
-    vault = new RelayVault(executor, timestamper, bytes32(0), CLAIM_WINDOW);
+    vault = new RelayVault(executor, timestamper, bytes32(0));
     token.mint(address(vault), 1e30);
 
     relayCall.args = abi.encode(uint256(7));
@@ -138,7 +137,7 @@ contract RelayVaultTest is Test {
 
   function test_aRefundPaysAnEarnedLatencyTipToTheFirstProver() public {
     _prove();
-    vm.warp(relayCall.request.deadline + CLAIM_WINDOW + 1);
+    vm.warp(relayCall.request.deadline + vault.CLAIM_WINDOW() + 1);
     vault.refund(relayCall.request, witness);
     assertEq(token.balanceOf(prover), LATENCY_TIP);
     assertEq(vault.remainders(APP), _maxGasPayment() + relayCall.request.relayTip);
@@ -146,7 +145,7 @@ contract RelayVaultTest is Test {
 
   function test_aRefundByTheFirstProverPaysItTheLatencyTip() public {
     _prove();
-    vm.warp(relayCall.request.deadline + CLAIM_WINDOW + 1);
+    vm.warp(relayCall.request.deadline + vault.CLAIM_WINDOW() + 1);
     vm.prank(prover);
     vault.refund(relayCall.request, witness);
     assertEq(token.balanceOf(prover), LATENCY_TIP);
@@ -162,7 +161,7 @@ contract RelayVaultTest is Test {
   }
 
   function test_aRefundReturnsAnUnearnedLatencyTipToTheApp() public {
-    vm.warp(relayCall.request.deadline + CLAIM_WINDOW + 1);
+    vm.warp(relayCall.request.deadline + vault.CLAIM_WINDOW() + 1);
     vault.refund(relayCall.request, witness);
     assertEq(vault.remainders(APP), _maxGasPayment() + relayCall.request.relayTip + LATENCY_TIP);
   }

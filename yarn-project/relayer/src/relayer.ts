@@ -130,6 +130,8 @@ const LATENCY_TIP_GAS_ALLOWANCE = 170_000n;
 const LATENCY_TIP_REFUND_GAS = CLAIM_GAS_ALLOWANCE + LATENCY_TIP_GAS_ALLOWANCE;
 // As many claims as fit one tx under the gas cap.
 const MAX_CLAIMS_PER_TX = Number(MAX_TX_GAS / withBuffer(CLAIM_GAS_ALLOWANCE + LATENCY_TIP_GAS_ALLOWANCE));
+const CLAIM_BATCH_SIZE = 10;
+const CLAIM_MARGIN = 60n * 60n;
 const PROOF_GAS = 1_500_000n;
 const PROOF_GAS_PER_CHECKPOINT = 37_000n;
 const PROVER_NODE_SYNC_MS = 1000;
@@ -608,16 +610,7 @@ export class Relayer {
     const { node, l1, submitter, vault } = this.config;
     const { claimWindow, domain } = await this.#context();
     const { timestamp } = await l1.getBlock();
-    // The estimate fails above the gas cap, so no claim tx goes out with less gas than it needs.
-    const call = {
-      address: vault,
-      abi: RelayVaultAbi,
-      functionName: 'claim',
-      account: submitter.address,
-      gas: MAX_TX_GAS,
-    } as const;
-    const ids: Hex[] = [];
-    const claims = [];
+    const proven = [];
     for (const { id, request, l2TxHash, confirmed } of this.executed.values()) {
       if (!confirmed) {
         continue;
@@ -632,6 +625,23 @@ export class Relayer {
         }
         continue;
       }
+      proven.push({ id, request, witness });
+    }
+    const closing = proven.some(({ request }) => lastDeadline(request) + claimWindow <= timestamp + CLAIM_MARGIN);
+    if (proven.length < CLAIM_BATCH_SIZE && !closing) {
+      return;
+    }
+    // The estimate fails above the gas cap, so no claim tx goes out with less gas than it needs.
+    const call = {
+      address: vault,
+      abi: RelayVaultAbi,
+      functionName: 'claim',
+      account: submitter.address,
+      gas: MAX_TX_GAS,
+    } as const;
+    const ids: Hex[] = [];
+    const claims = [];
+    for (const { id, request, witness } of proven) {
       if (await this.#isConsumed(witness)) {
         this.executed.delete(id);
         this.#save();

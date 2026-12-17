@@ -183,3 +183,12 @@ A claim usually creates a storage slot, because the Outbox records that the requ
 instead only check the message, and mark the request as settled in its receipt, which is an existing slot. In a
 prototype that saved about 23k gas per sweep, so we do not do it yet. It might be worth adding when we redeploy for
 Glamsterdam, which makes a new slot cost about 98k gas instead of 20k (EIP-8037). It then saved about 98k per sweep.
+
+### Recording the prover in the `ProofTimestamper`
+
+To find who earned a latency tip, the vault calls the Rollup's `getFirstProvenBy`, which reads one storage slot per
+checkpoint, from the request's checkpoint to the end of the proof. The `ProofTimestamper` could instead store the
+prover's address in the proof's record, which still fits in one slot. In a prototype that saved 11k to 82k gas per
+latency tip, the most for a request early in a 32-checkpoint proof.
+
+As far as I'm aware future of latency tips is uncertain so this has not been done yet.

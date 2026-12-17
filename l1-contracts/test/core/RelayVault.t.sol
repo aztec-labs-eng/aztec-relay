@@ -190,6 +190,33 @@ contract RelayVaultTest is Test {
     assertEq(vault.latencyTipProver(relayCall.request, witness), address(0));
   }
 
+  function test_namesTheFirstProverOfACheckpointThatOnlyTheSecondProofCovers() public {
+    _prove(EPOCH, FIRST_CHECKPOINT, FIRST_CHECKPOINT - 1, CHECKPOINT - 1);
+    assertEq(vault.latencyTipProver(relayCall.request, witness), address(0));
+    _prove(EPOCH, FIRST_CHECKPOINT, CHECKPOINT - 1, CHECKPOINT + 1);
+    assertEq(vault.latencyTipProver(relayCall.request, witness), prover);
+  }
+
+  function test_theFirstProofThatCoversTheCheckpointDecidesTheLatencyTip() public {
+    _prove(EPOCH, FIRST_CHECKPOINT, FIRST_CHECKPOINT - 1, CHECKPOINT - 1);
+    uint256 snapshot = vm.snapshotState();
+    _prove(EPOCH, FIRST_CHECKPOINT, CHECKPOINT - 1, CHECKPOINT);
+    vm.warp(relayCall.request.latencyDeadline + 1);
+    _prove(EPOCH, FIRST_CHECKPOINT, CHECKPOINT, CHECKPOINT + 1);
+    assertEq(vault.latencyTipProver(relayCall.request, witness), prover);
+
+    vm.revertToState(snapshot);
+    vm.warp(relayCall.request.latencyDeadline + 1);
+    _prove(EPOCH, FIRST_CHECKPOINT, CHECKPOINT - 1, CHECKPOINT);
+    assertEq(vault.latencyTipProver(relayCall.request, witness), address(0));
+  }
+
+  function test_aProofOfTheNextEpochEarnsNoLatencyTip() public {
+    _prove(EPOCH, FIRST_CHECKPOINT, FIRST_CHECKPOINT - 1, CHECKPOINT - 1);
+    _prove(EPOCH + 1, CHECKPOINT + 1, CHECKPOINT, CHECKPOINT + 2);
+    assertEq(vault.latencyTipProver(relayCall.request, witness), address(0));
+  }
+
   function test_aRefundReturnsAnUnearnedLatencyTipToTheApp() public {
     vm.warp(relayCall.request.deadline + vault.CLAIM_WINDOW() + 1);
     vault.refund(relayCall.request, witness);
@@ -197,18 +224,18 @@ contract RelayVaultTest is Test {
   }
 
   function _prove() internal {
+    _prove(EPOCH, FIRST_CHECKPOINT, FIRST_CHECKPOINT - 1, CHECKPOINT);
+  }
+
+  function _prove(uint256 _epoch, uint256 _start, uint256 _proven, uint256 _end) internal {
     vm.mockCall(
-      rollup,
-      abi.encodeWithSelector(IRollup.getTips.selector),
-      abi.encode(ChainTips({pending: CHECKPOINT, proven: FIRST_CHECKPOINT - 1}))
+      rollup, abi.encodeWithSelector(IRollup.getTips.selector), abi.encode(ChainTips({pending: _end, proven: _proven}))
     );
     vm.mockCall(rollup, abi.encodeWithSelector(IRollupCore.submitEpochRootProof.selector), "");
-    vm.mockCall(
-      rollup, abi.encodeWithSelector(IRollup.getEpochForCheckpoint.selector, FIRST_CHECKPOINT), abi.encode(EPOCH)
-    );
+    vm.mockCall(rollup, abi.encodeWithSelector(IRollup.getEpochForCheckpoint.selector, _start), abi.encode(_epoch));
     SubmitEpochRootProofArgs memory args;
-    args.start = FIRST_CHECKPOINT;
-    args.end = CHECKPOINT;
+    args.start = _start;
+    args.end = _end;
     timestamper.submitEpochRootProof(args);
   }
 

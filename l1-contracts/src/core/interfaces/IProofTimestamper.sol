@@ -7,9 +7,10 @@ import {Epoch} from "@aztec/core/libraries/TimeLib.sol";
 interface IProofTimestamper {
   function submitEpochRootProof(SubmitEpochRootProofArgs calldata _args) external;
 
-  function provenInTime(uint256 _checkpoint, uint256 _deadline) external view returns (bool);
-
-  function firstCheckpoints(Epoch _epoch) external view returns (uint256);
+  function firstRecordedProof(Epoch _epoch, uint256 _checkpointIndex)
+    external
+    view
+    returns (uint256 time, uint256 checkpoint);
 
   function ROLLUP() external view returns (IRollup);
 }

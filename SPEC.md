@@ -91,11 +91,13 @@ contract checks when a call runs.
 ## Latency tips
 
 A call with a precondition message waits for the proof of its epoch. An app that wants the proof sooner sets
-`latencyTip` and `latencyDeadline`. The first prover of the request's checkpoint gets `latencyTip` if its proof
-landed by `latencyDeadline`. The Rollup does not record when a proof lands, so the prover node sends its proof
-through the `ProofTimestamper`, which does. It also records the first checkpoint of each epoch that it proves, so the
-vault finds the request's checkpoint without the Rollup, which forgets old checkpoints. The vault settles the tip in
-the request's claim or refund: it pays the prover, or adds the tip to the app's remainder.
+`latencyTip` and `latencyDeadline`. The first prover of the request's checkpoint gets `latencyTip` if the epoch's first
+recorded proof that covers the checkpoint landed by `latencyDeadline`. The Rollup does not record when a proof lands, so
+the prover node sends its proof through the `ProofTimestamper`, which does. It writes one slot per proof that moves the
+proven tip, in a list per epoch: when the proof landed, and its first and last checkpoints. The vault finds the
+request's checkpoint and that proof from the list, without the Rollup, which forgets old checkpoints. A proof sent
+straight to the Rollup has no record, so it earns the tip only through a later recorded proof of the same epoch. The
+vault settles the tip in the request's claim or refund: it pays the prover, or adds the tip to the app's remainder.
 
 A relayer with a prover node starts a partial epoch proof when the latency tips it covers pay for it.
 

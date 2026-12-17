@@ -4,7 +4,6 @@ pragma solidity >=0.8.27;
 import {IRollup, SubmitEpochRootProofArgs} from "@aztec/core/interfaces/IRollup.sol";
 import {IValidatorSelection} from "@aztec/core/interfaces/IValidatorSelection.sol";
 import {ChainTips} from "@aztec/core/libraries/compressed-data/Tips.sol";
-import {Constants} from "@aztec/core/libraries/ConstantsGen.sol";
 import {Epoch} from "@aztec/core/libraries/TimeLib.sol";
 import {IProofTimestamper} from "@core/interfaces/IProofTimestamper.sol";
 
@@ -12,10 +11,15 @@ import {IProofTimestamper} from "@core/interfaces/IProofTimestamper.sol";
 /// proof, and the `RelayVault` pays a latency tip only for a proof that landed by the tip's deadline.
 /// @dev The prover node sends its proofs here, not to the Rollup.
 contract ProofTimestamper is IProofTimestamper {
+  struct ProofRecord {
+    uint64 time;
+    uint64 firstCheckpoint;
+    uint64 lastCheckpoint;
+  }
+
   IRollup public immutable ROLLUP;
 
-  mapping(uint256 checkpoint => uint256 time) public proofTimes;
-  mapping(Epoch epoch => uint256 checkpoint) public firstCheckpoints;
+  mapping(Epoch epoch => mapping(uint256 index => ProofRecord)) internal records;
 
   constructor(IRollup _rollup) {
     ROLLUP = _rollup;
@@ -26,9 +30,15 @@ contract ProofTimestamper is IProofTimestamper {
     if (tips.proven < _args.end) {
       // The proof moves the proven tip, so this is when its last checkpoint got proven.
       ROLLUP.submitEpochRootProof(_args);
-      proofTimes[_args.end] = block.timestamp;
-      // We store this info as the Rollup forgets old checkpoints' epochs, and a latency tip can be claimed later.
-      firstCheckpoints[ROLLUP.getEpochForCheckpoint(_args.start)] = _args.start;
+      // A scan, not an array: an array's length would take a second slot.
+      mapping(uint256 index => ProofRecord) storage proofs = records[ROLLUP.getEpochForCheckpoint(_args.start)];
+      uint256 index = 0;
+      while (proofs[index].time != 0) {
+        index++;
+      }
+      proofs[index] = ProofRecord({
+        time: uint64(block.timestamp), firstCheckpoint: uint64(_args.start), lastCheckpoint: uint64(_args.end)
+      });
     } else if (_endsEpoch(_args.end, tips.pending)) {
       // Another proof got there first. A full-epoch proof still earns the prover a share of the epoch rewards, but
       // it proves nothing new, so it gets no time. A partial proof earns nothing and is dropped.
@@ -36,14 +46,19 @@ contract ProofTimestamper is IProofTimestamper {
     }
   }
 
-  function provenInTime(uint256 _checkpoint, uint256 _deadline) external view returns (bool) {
-    for (uint256 i = 0; i < Constants.MAX_CHECKPOINTS_PER_EPOCH; i++) {
-      uint256 time = proofTimes[_checkpoint + i];
-      if (time != 0) {
-        return time <= _deadline;
+  function firstRecordedProof(Epoch _epoch, uint256 _checkpointIndex)
+    external
+    view
+    returns (uint256 time, uint256 checkpoint)
+  {
+    mapping(uint256 index => ProofRecord) storage proofs = records[_epoch];
+    for (uint256 i = 0;; i++) {
+      ProofRecord memory record = proofs[i];
+      checkpoint = record.firstCheckpoint + _checkpointIndex;
+      if (record.time == 0 || checkpoint <= record.lastCheckpoint) {
+        return (record.time, checkpoint);
       }
     }
-    return false;
   }
 
   function _endsEpoch(uint256 _end, uint256 _pending) internal view returns (bool) {

@@ -107,9 +107,9 @@ contract RelayVault is IRelayVault {
     if (_request.latencyTip == 0) {
       return address(0);
     }
-    uint256 firstInEpoch = TIMESTAMPER.firstCheckpoints(_witness.epoch);
-    uint256 checkpoint = firstInEpoch + (_witness.leafIndex >> (_witness.path.length - EPOCH_OUT_HASH_TREE_HEIGHT));
-    if (firstInEpoch == 0 || !TIMESTAMPER.provenInTime(checkpoint, _request.latencyDeadline)) {
+    uint256 checkpointIndex = _witness.leafIndex >> (_witness.path.length - EPOCH_OUT_HASH_TREE_HEIGHT);
+    (uint256 time, uint256 checkpoint) = TIMESTAMPER.firstRecordedProof(_witness.epoch, checkpointIndex);
+    if (time == 0 || time > _request.latencyDeadline) {
       return address(0);
     }
     return ROLLUP.getFirstProvenBy(checkpoint);

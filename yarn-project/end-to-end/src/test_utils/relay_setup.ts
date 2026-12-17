@@ -374,9 +374,9 @@ export class RelaySetup {
     });
     const [first] = await this.context.aztecNode.getCheckpointsData({ epoch: EpochNumber(Number(epoch)) });
     const { ethCheatCodes } = this.context;
-    const timestamper = EthAddress.fromString(this.timestamper);
-    await ethCheatCodes.store(timestamper, ethCheatCodes.keccak256(0n, checkpoint), await this.l1Time());
-    await ethCheatCodes.store(timestamper, ethCheatCodes.keccak256(1n, epoch), BigInt(first.checkpointNumber));
+    const slot = ethCheatCodes.keccak256(ethCheatCodes.keccak256(0n, epoch), 0n);
+    const record = (await this.l1Time()) | (BigInt(first.checkpointNumber) << 64n) | (checkpoint << 128n);
+    await ethCheatCodes.store(EthAddress.fromString(this.timestamper), slot, record);
   }
 
   async outboxWitness(txHash: TxHash, requestId: Hex): Promise<OutboxWitness> {

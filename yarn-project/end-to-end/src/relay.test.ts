@@ -648,8 +648,8 @@ describe('relay', () => {
       }),
     );
     await t.credit(pushed);
-    expect(await t.remainder()).toEqual(0n);
-    expect(await t.ledgerBalance()).toEqual(balance + remainder);
+    expect(await t.remainder()).toEqual(1n);
+    expect(await t.ledgerBalance()).toEqual(balance + remainder - 1n);
     expect(await isSwept(sent.params)).toBe(false);
   });
 

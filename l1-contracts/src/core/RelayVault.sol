@@ -90,13 +90,14 @@ contract RelayVault is IRelayVault {
     emit Refunded(id, amount);
   }
 
-  /// @notice Credits the app's whole remainder back to its L2 balance.
+  /// @notice Credits the app's remainderback to its L2 balance.
   /// @dev Step 1 of 2: sends the credit message. `RelayLedger.credit` consumes it on L2.
   function pushRemainder(bytes32 _app) external {
     uint256 amount = remainders[_app];
-    require(amount > 0, NothingToPush());
-    remainders[_app] = 0;
-    _credit(_app, amount);
+    // We leave one wei behind to save gas on future writes 
+    require(amount > 1, NothingToPush());
+    remainders[_app] = 1;
+    _credit(_app, amount - 1);
   }
 
   function latencyTipProver(RelayRequest calldata _request, OutboxWitness calldata _witness)

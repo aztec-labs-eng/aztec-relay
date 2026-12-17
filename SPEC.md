@@ -10,7 +10,7 @@ identifies them. The app funds relays on L1, and the relayer is paid on L1, in A
 | `RelayVault` | L1 | Holds the AZTEC that each app deposits. Pays claims, latency tips and refunds. |
 | `RelayLedger` | L2 | Keeps each app's balance. Sends each request to the vault as an L2-to-L1 message. |
 | `ProofTimestamper` | L1 | Holds no funds. Passes each epoch proof on to the Rollup, and records when the proof landed. |
-| `RelayExecutor` | L1 | Holds no funds. Runs each call and measures the gas that it used, with the base fee and the AZTEC price at that time. `execute` records them as a receipt in one slot; `executeWithoutReceipt` only returns them. |
+| `RelayExecutor` | L1 | Holds no funds. Runs each call, measures the gas that it used and prices it in AZTEC. `execute` records the payment and the relayer as the request's receipt, in one slot; `executeWithoutReceipt` only returns the payment. |
 
 ## Request
 
@@ -41,7 +41,7 @@ so it rejects a request that repeats. A request costs at most `gasLimit * maxAzt
 | Credit message | The L1-to-L2 message with which the vault sends an app's deposit or remainder to the ledger. The ledger consumes it to add the amount to the app's balance. |
 | Request message | The L2-to-L1 message with which the ledger sends a request id to the vault. The vault consumes it to pay the relayer and any latency tip, or to refund the request. |
 | Precondition message | An L2-to-L1 message that the call itself consumes, as an exit does. The call cannot succeed until a proof puts it in the Outbox. |
-| Receipt | The gas used, base fee and AZTEC price of one call. `execute` records it for a later `claim`; `executeWithoutReceipt` returns it to `executeAndClaim`. It is not a message. |
+| Receipt | The relayer that ran a request and its gas payment in AZTEC. `execute` records it for a later `claim`. It is not a message. |
 
 ## Flow
 
@@ -62,12 +62,12 @@ is not in the figure. The dashed edge is the payment to the relayer.
    and skips a request that does not match.
 3. **Execute.** A relayer calls `execute` on the executor with one request. The executor checks the deadline and
    `argsHash`, calls `selector` on the target with the arguments and `gasLimit`, and measures the gas that the call
-   used. A failed call reverts, so it is never paid. The executor records the [receipt](#receipts) under the relayer
-   and the request id.
+   used. A failed call reverts, so it is never paid. The executor records the [receipt](#receipts) under the request
+   id, and rejects a request that already has one.
 4. **Claim.** A proof puts the request message in the Outbox. The relayer then calls `claim` on the vault with a
-   batch of requests. For each, the vault consumes the message and reads the receipt that the executor recorded for the
-   caller. It pays the relayer in one transfer. It adds each app's change to the app's remainder, a balance that
-   the vault keeps for the app.
+   batch of requests. For each, the vault consumes the message and checks that the request's receipt names the caller.
+   It pays the relayer in one transfer. It adds each app's change to the app's remainder, a balance that the vault
+   keeps for the app.
 5. **Refund.** If nobody claims a request, anyone can call `refund` on the vault after its last deadline, the later
    of `deadline` and `latencyDeadline`, plus a claim window of one day. The vault consumes the message, pays a latency
    tip that a prover earned, and adds the rest of the request's maximum cost to the app's remainder. The window must
@@ -102,7 +102,8 @@ A relayer with a prover node starts a partial epoch proof when the latency tips 
 ## Receipts
 
 A call can run before a proof puts its request message in the Outbox, so the vault pays the relayer later, against
-a receipt. A receipt binds the relayer, the request id, the gas used, the base fee and the AZTEC price.
+a receipt. A receipt names the one relayer that can claim the request, and its gas payment. A request gets only one
+receipt. Otherwise a second relayer could run the call again for less gas, and claim first.
 
 If the request's block is dropped or pruned, the request message never reaches the Outbox, and the relayer is paid
 only if the app sends the same request again. This risk is accepted. Once sequencers relay, the proposer and the

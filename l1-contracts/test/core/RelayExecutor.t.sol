@@ -6,14 +6,27 @@ import {Hash} from "@aztec/core/libraries/crypto/Hash.sol";
 import {Epoch} from "@aztec/core/libraries/TimeLib.sol";
 import {IRelayExecutor} from "@core/interfaces/IRelayExecutor.sol";
 import {RelayExecutor} from "@core/RelayExecutor.sol";
-import {RelayCall, RelayReceipt} from "@core/RelayLib.sol";
-import {Test} from "forge-std/Test.sol";
+import {RelayCall} from "@core/RelayLib.sol";
+import {Test, Vm} from "forge-std/Test.sol";
 
 contract RecordingTarget {
   bytes public lastCall;
 
   fallback() external {
     lastCall = msg.data;
+  }
+}
+
+contract ReenteringTarget {
+  bytes public call;
+  bytes public result;
+
+  function setCall(bytes calldata _call) external {
+    call = _call;
+  }
+
+  fallback() external {
+    (, result) = msg.sender.call(call);
   }
 }
 
@@ -76,24 +89,51 @@ contract RelayExecutorTest is Test {
 
   function test_recordsTheReceiptForTheCaller() public {
     vm.fee(7);
-    RelayReceipt memory receipt = executor.execute(relayCall);
-    bytes32 id = Hash.sha256ToField(abi.encode(relayCall.request));
-    (uint64 gasUsed, uint96 baseFee, uint96 ethPerFeeAsset) = executor.receipts(address(this), id);
-    assertGt(receipt.gasUsed, 0);
-    assertEq(receipt.baseFee, 7);
-    assertEq(receipt.ethPerFeeAsset, 1);
-    assertEq(gasUsed, receipt.gasUsed);
-    assertEq(baseFee, receipt.baseFee);
-    assertEq(ethPerFeeAsset, receipt.ethPerFeeAsset);
+    relayCall.request.maxAztecPerGas = 1e18;
+    vm.recordLogs();
+    uint256 payment = executor.execute(relayCall);
+    Vm.Log[] memory logs = vm.getRecordedLogs();
+    uint256 gasUsed = abi.decode(logs[0].data, (uint256));
+    (address relayer, uint96 gasPayment) = executor.receipts(_id());
+    assertGt(gasUsed, 0);
+    assertEq(payment, gasUsed * 7e12);
+    assertEq(relayer, address(this));
+    assertEq(gasPayment, payment);
+  }
+
+  function test_revertsOnARequestThatAlreadyRan() public {
+    executor.execute(relayCall);
+    vm.startPrank(makeAddr("other relayer"));
+    vm.expectRevert(IRelayExecutor.AlreadyExecuted.selector);
+    executor.execute(relayCall);
+    vm.expectRevert(IRelayExecutor.AlreadyExecuted.selector);
+    executor.executeWithoutReceipt(relayCall);
+  }
+
+  function test_aTargetCannotRunItsOwnRequestDuringTheCall() public {
+    ReenteringTarget reentering = new ReenteringTarget();
+    relayCall.request.target = address(reentering);
+    bytes[2] memory calls =
+      [abi.encodeCall(executor.execute, (relayCall)), abi.encodeCall(executor.executeWithoutReceipt, (relayCall))];
+    for (uint256 i = 0; i < calls.length; i++) {
+      reentering.setCall(calls[i]);
+      executor.executeWithoutReceipt(relayCall);
+      assertEq(reentering.result(), abi.encodeWithSelector(IRelayExecutor.InsufficientGas.selector));
+    }
   }
 
   function test_executeWithoutReceiptRecordsNoReceipt() public {
-    bytes32 id = Hash.sha256ToField(abi.encode(relayCall.request));
+    vm.fee(7);
+    relayCall.request.maxAztecPerGas = 1e18;
     vm.expectEmit(true, false, false, false, address(executor));
-    emit IRelayExecutor.CallExecuted(id, 0);
-    RelayReceipt memory receipt = executor.executeWithoutReceipt(relayCall);
-    (uint64 gasUsed,,) = executor.receipts(address(this), id);
-    assertGt(receipt.gasUsed, 0);
-    assertEq(gasUsed, 0);
+    emit IRelayExecutor.CallExecuted(_id(), 0);
+    uint256 payment = executor.executeWithoutReceipt(relayCall);
+    (address relayer,) = executor.receipts(_id());
+    assertGt(payment, 0);
+    assertEq(relayer, address(0));
+  }
+
+  function _id() internal view returns (bytes32) {
+    return Hash.sha256ToField(abi.encode(relayCall.request));
   }
 }

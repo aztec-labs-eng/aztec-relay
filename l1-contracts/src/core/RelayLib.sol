@@ -51,9 +51,8 @@ struct Execution {
 }
 
 struct RelayReceipt {
-  uint64 gasUsed;
-  uint96 baseFee;
-  uint96 ethPerFeeAsset;
+  address relayer;
+  uint96 gasPayment;
 }
 
 library RelayLib {

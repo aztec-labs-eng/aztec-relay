@@ -22,7 +22,6 @@ import {
   computeRequestId,
   decodeRelayRequests,
   feeAssetToEth,
-  gasPayment,
   lastDeadline,
   requestMessageLeaf,
   toOutboxWitness,
@@ -533,9 +532,9 @@ export class Relayer {
       functionName: 'execute',
       args: [toRelayCall(request, params.args, preconditionWitness)],
     } as const;
-    const { result } = await l1.simulateContract({ ...call, ...sender, stateOverride });
+    const { result: gasPayment } = await l1.simulateContract({ ...call, ...sender, stateOverride });
     const gas = await l1.estimateContractGas({ ...call, ...sender });
-    const payment = gasPayment(request, result.gasUsed, quote.baseFee, quote.ethPerFeeAsset) + request.relayTip;
+    const payment = gasPayment + request.relayTip;
     const claimGas = CLAIM_GAS_ALLOWANCE + (request.latencyTip > 0n ? LATENCY_TIP_GAS_ALLOWANCE : 0n);
     if (!this.#covers(`Relay request ${id}`, payment, gas + claimGas, quote)) {
       return false;

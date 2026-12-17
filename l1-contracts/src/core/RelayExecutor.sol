@@ -13,29 +13,31 @@ contract RelayExecutor is IRelayExecutor {
 
   IRollup public immutable ROLLUP;
 
-  mapping(address relayer => mapping(bytes32 requestId => RelayReceipt)) public receipts;
+  // Keyed by request id alone, so that a second relayer cannot re-execute a request and take its payment.
+  mapping(bytes32 requestId => RelayReceipt) public receipts;
 
   constructor(IRollup _rollup) {
     ROLLUP = _rollup;
   }
 
   // `execute` stores the receipt for a later `claim`. `executeAndClaim` pays at once and needs no stored receipt.
-  function execute(RelayCall calldata _call) external returns (RelayReceipt memory receipt) {
+  function execute(RelayCall calldata _call) external returns (uint256 gasPayment) {
     bytes32 id;
-    (id, receipt) = _execute(_call);
-    receipts[msg.sender][id] = receipt;
+    (id, gasPayment) = _execute(_call);
+    receipts[id] = RelayReceipt(msg.sender, SafeCast.toUint96(gasPayment));
   }
 
-  function executeWithoutReceipt(RelayCall calldata _call) external returns (RelayReceipt memory receipt) {
-    (, receipt) = _execute(_call);
+  function executeWithoutReceipt(RelayCall calldata _call) external returns (uint256 gasPayment) {
+    (, gasPayment) = _execute(_call);
   }
 
-  function _execute(RelayCall calldata _call) internal returns (bytes32 id, RelayReceipt memory receipt) {
+  function _execute(RelayCall calldata _call) internal returns (bytes32 id, uint256 gasPayment) {
     RelayRequest calldata request = _call.request;
     require(block.timestamp <= request.deadline, Expired());
     // The executor derives the id itself, so a receipt or `CallExecuted` of an id means that request's call ran.
     require(Hash.sha256ToField(_call.args) == request.argsHash, ArgsMismatch());
     id = RelayLib.requestId(request);
+    require(receipts[id].relayer == address(0), AlreadyExecuted());
     bytes memory data = bytes.concat(bytes4(request.selector), _call.args);
     if (request.hasPrecondition) {
       // The request is preconditioned, so we append the precondition message Outbox witness.
@@ -51,11 +53,9 @@ contract RelayExecutor is IRelayExecutor {
     }
     uint256 left = gasleft();
     require(ok, CallFailed());
-    receipt = RelayReceipt({
-      gasUsed: SafeCast.toUint64(before - left),
-      baseFee: SafeCast.toUint96(block.basefee),
-      ethPerFeeAsset: SafeCast.toUint96(EthPerFeeAssetE12.unwrap(ROLLUP.getEthPerFeeAsset()))
-    });
-    emit CallExecuted(id, receipt.gasUsed);
+    uint256 gasUsed = before - left;
+    gasPayment =
+      RelayLib.gasPayment(request, gasUsed, block.basefee, EthPerFeeAssetE12.unwrap(ROLLUP.getEthPerFeeAsset()));
+    emit CallExecuted(id, gasUsed);
   }
 }

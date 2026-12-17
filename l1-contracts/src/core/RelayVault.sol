@@ -8,7 +8,7 @@ import {DataStructures} from "@aztec/core/libraries/DataStructures.sol";
 import {IProofTimestamper} from "@core/interfaces/IProofTimestamper.sol";
 import {IRelayExecutor} from "@core/interfaces/IRelayExecutor.sol";
 import {IRelayVault} from "@core/interfaces/IRelayVault.sol";
-import {Claim, Execution, OutboxWitness, RelayLib, RelayReceipt, RelayRequest} from "@core/RelayLib.sol";
+import {Claim, Execution, OutboxWitness, RelayLib, RelayRequest} from "@core/RelayLib.sol";
 import {IERC20} from "@oz/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@oz/token/ERC20/utils/SafeERC20.sol";
 
@@ -57,9 +57,9 @@ contract RelayVault is IRelayVault {
       bytes32 id = RelayLib.requestId(request);
       _consume(id, _claims[i].outbox);
 
-      (uint64 gasUsed, uint96 baseFee, uint96 ethPerFeeAsset) = EXECUTOR.receipts(msg.sender, id);
-      require(gasUsed != 0, ReceiptNotFound(i));
-      total += _settle(id, request, _claims[i].outbox, RelayReceipt(gasUsed, baseFee, ethPerFeeAsset));
+      (address relayer, uint96 gasPayment) = EXECUTOR.receipts(id);
+      require(relayer == msg.sender, ReceiptNotFound(i));
+      total += _settle(id, request, _claims[i].outbox, gasPayment);
     }
     AZTEC.safeTransfer(msg.sender, total);
   }
@@ -119,11 +119,10 @@ contract RelayVault is IRelayVault {
     bytes32 _requestId,
     RelayRequest calldata _request,
     OutboxWitness calldata _witness,
-    RelayReceipt memory _receipt
+    uint256 _gasPayment
   ) internal returns (uint256 payment) {
-    uint256 gasPayment = RelayLib.gasPayment(_request, _receipt.gasUsed, _receipt.baseFee, _receipt.ethPerFeeAsset);
-    uint256 remainder = RelayLib.maxGasPayment(_request) - gasPayment;
-    payment = gasPayment + _request.relayTip;
+    uint256 remainder = RelayLib.maxGasPayment(_request) - _gasPayment;
+    payment = _gasPayment + _request.relayTip;
     address prover = latencyTipProver(_request, _witness);
     if (prover == address(0)) {
       remainder += _request.latencyTip;

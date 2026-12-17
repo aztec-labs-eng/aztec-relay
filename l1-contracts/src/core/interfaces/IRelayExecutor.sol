@@ -2,24 +2,22 @@
 pragma solidity >=0.8.27;
 
 import {IRollup} from "@aztec/core/interfaces/IRollup.sol";
-import {RelayCall, RelayReceipt} from "@core/RelayLib.sol";
+import {RelayCall} from "@core/RelayLib.sol";
 
 interface IRelayExecutor {
   event CallExecuted(bytes32 indexed requestId, uint256 gasUsed);
 
+  error AlreadyExecuted();
   error Expired();
   error ArgsMismatch();
   error InsufficientGas();
   error CallFailed();
 
-  function execute(RelayCall calldata _call) external returns (RelayReceipt memory);
+  function execute(RelayCall calldata _call) external returns (uint256 gasPayment);
 
-  function executeWithoutReceipt(RelayCall calldata _call) external returns (RelayReceipt memory);
+  function executeWithoutReceipt(RelayCall calldata _call) external returns (uint256 gasPayment);
 
-  function receipts(address _relayer, bytes32 _requestId)
-    external
-    view
-    returns (uint64 gasUsed, uint96 baseFee, uint96 ethPerFeeAsset);
+  function receipts(bytes32 _requestId) external view returns (address relayer, uint96 gasPayment);
 
   function ROLLUP() external view returns (IRollup);
 }

@@ -7,6 +7,7 @@ import {ChainTips} from "@aztec/core/libraries/compressed-data/Tips.sol";
 import {Hash} from "@aztec/core/libraries/crypto/Hash.sol";
 import {Epoch} from "@aztec/core/libraries/TimeLib.sol";
 import {IHaveVersion} from "@aztec/governance/interfaces/IRegistry.sol";
+import {IRelayExecutor} from "@core/interfaces/IRelayExecutor.sol";
 import {IRelayVault} from "@core/interfaces/IRelayVault.sol";
 import {ProofTimestamper} from "@core/ProofTimestamper.sol";
 import {RelayExecutor} from "@core/RelayExecutor.sol";
@@ -133,6 +134,28 @@ contract RelayVaultTest is Test {
     vault.claim(claims);
     assertEq(token.balanceOf(relayer), relayCall.request.relayTip);
     assertEq(token.balanceOf(prover), LATENCY_TIP);
+  }
+
+  function test_onlyTheFirstRelayerToRunARequestIsPaid() public {
+    vm.fee(1 gwei);
+    vm.prank(relayer);
+    uint256 gasPayment = executor.execute(relayCall);
+    Claim[] memory claims = new Claim[](1);
+    claims[0] = Claim(relayCall.request, witness);
+
+    vm.startPrank(makeAddr("other relayer"));
+    vm.expectRevert(IRelayExecutor.AlreadyExecuted.selector);
+    executor.execute(relayCall);
+    vm.expectRevert(IRelayExecutor.AlreadyExecuted.selector);
+    vault.executeAndClaim(Execution(relayCall, witness));
+    vm.expectRevert(abi.encodeWithSelector(IRelayVault.ReceiptNotFound.selector, 0));
+    vault.claim(claims);
+    vm.stopPrank();
+
+    vm.prank(relayer);
+    vault.claim(claims);
+    assertGt(gasPayment, 0);
+    assertEq(token.balanceOf(relayer), gasPayment + relayCall.request.relayTip);
   }
 
   function test_aRefundPaysAnEarnedLatencyTipToTheFirstProver() public {

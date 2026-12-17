@@ -17,8 +17,6 @@ contract RelayExecutor is IRelayExecutor {
   // 1. Payment: it names the one relayer that can claim the request, and the gas payment.
   // 2. Preventing re-execution: a request that has a receipt can never run again. Otherwise a second relayer could
   //    re-execute it and take the payment, and the relayer whose run is not paid would lose its gas.
-  // For the second purpose, receipts are keyed by request id alone, and every execution writes one, even that of
-  // `executeAndClaim`, which pays at once.
   mapping(bytes32 requestId => RelayReceipt) public receipts;
 
   constructor(IRollup _rollup) {

@@ -8,7 +8,7 @@ import {DataStructures} from "@aztec/core/libraries/DataStructures.sol";
 import {IProofTimestamper} from "@core/interfaces/IProofTimestamper.sol";
 import {IRelayExecutor} from "@core/interfaces/IRelayExecutor.sol";
 import {IRelayVault} from "@core/interfaces/IRelayVault.sol";
-import {Claim, Execution, OutboxWitness, RelayLib, RelayRequest} from "@core/RelayLib.sol";
+import {Claim, OutboxWitness, RelayLib, RelayRequest} from "@core/RelayLib.sol";
 import {IERC20} from "@oz/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@oz/token/ERC20/utils/SafeERC20.sol";
 
@@ -62,15 +62,6 @@ contract RelayVault is IRelayVault {
       total += _settle(id, request, _claims[i].outbox, gasPayment);
     }
     AZTEC.safeTransfer(msg.sender, total);
-  }
-
-  /// @notice Executes the request and pays the caller for it in the same transaction.
-  function executeAndClaim(Execution calldata _execution) external returns (uint256 payment) {
-    RelayRequest calldata request = _execution.call.request;
-    bytes32 id = RelayLib.requestId(request);
-    _consume(id, _execution.outbox);
-    payment = _settle(id, request, _execution.outbox, EXECUTOR.execute(_execution.call));
-    AZTEC.safeTransfer(msg.sender, payment);
   }
 
   /// @notice Returns an unclaimed request's payment to its app's remainder once the claim window has passed.

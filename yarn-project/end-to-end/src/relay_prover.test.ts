@@ -36,7 +36,6 @@ describe('relay with a prover node', () => {
 
       const node = await t.startProverNode();
       relayer = t.startRelayer({ prover: { node, provingCostPerCheckpoint: 0n, provingSeconds: 60n } });
-      const relayerBalance = await t.aztecBalance(t.relayerAddress);
       const ledgerBalance = await t.ledgerBalance();
 
       const time = await t.l1Time();
@@ -47,7 +46,7 @@ describe('relay with a prover node', () => {
         latencyTip: amount,
         latencyDeadline: time + 3600n,
       };
-      await new BatchCall(t.context.wallet, [exit, t.requestRelayCall(params)]).send({
+      const { receipt } = await new BatchCall(t.context.wallet, [exit, t.requestRelayCall(params)]).send({
         from: t.app,
         authWitnesses: [authwit],
       });
@@ -67,26 +66,13 @@ describe('relay with a prover node', () => {
       const { to } = await t.l1.getTransaction({ hash: proven.transactionHash });
       expect(isAddressEqual(to!, t.timestamper)).toBe(true);
 
-      const tipPaid = async () => {
-        const [paid] = await t.l1.getContractEvents({
-          address: t.vault,
-          abi: RelayVaultAbi,
-          eventName: 'LatencyTipPaid',
-          args: { requestId, prover: t.relayerAddress },
-          fromBlock: 0n,
-        });
-        return paid;
-      };
-      const { args: tipArgs } = await retryUntil(tipPaid, 'latency tip paid', 120, 2);
-      expect(tipArgs.amount).toEqual(amount);
-      const [claimed] = await t.l1.getContractEvents({
+      const prover = await t.l1.readContract({
         address: t.vault,
         abi: RelayVaultAbi,
-        eventName: 'Claimed',
-        args: { requestId, relayer: t.relayerAddress },
-        fromBlock: 0n,
+        functionName: 'latencyTipProver',
+        args: [request, await t.outboxWitness(receipt.txHash, requestId)],
       });
-      expect(await t.aztecBalance(t.relayerAddress)).toEqual(relayerBalance + claimed.args.payment!);
+      expect(isAddressEqual(prover, t.relayerAddress)).toBe(true);
     },
     TIMEOUT,
   );

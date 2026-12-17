@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 pragma solidity >=0.8.27;
 
-import {Claim, Execution, OutboxWitness, RelayRequest} from "@core/RelayLib.sol";
+import {Claim, OutboxWitness, RelayRequest} from "@core/RelayLib.sol";
 
 interface IRelayVault {
   event Credited(bytes32 indexed app, uint256 amount, bytes32 messageHash, uint256 messageIndex);
@@ -17,8 +17,6 @@ interface IRelayVault {
   function deposit(bytes32 _app, uint256 _amount) external;
 
   function claim(Claim[] calldata _claims) external returns (uint256 total);
-
-  function executeAndClaim(Execution calldata _execution) external returns (uint256 payment);
 
   function refund(RelayRequest calldata _request, OutboxWitness calldata _witness) external;
 

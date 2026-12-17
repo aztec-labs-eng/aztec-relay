@@ -469,7 +469,6 @@ export class Relayer {
     const { executor } = await this.#context();
     const { id, request, params } = tracked;
 
-    const requestWitness = await node.getL2ToL1MembershipWitness(tracked.txHash, tracked.leaf);
     let preconditionWitness: OutboxWitness | undefined;
     if (params.preconditionMessage !== undefined) {
       // The call consumes a precondition message, so it waits for the proof of the tx that sent the message.
@@ -489,49 +488,6 @@ export class Relayer {
     const sender = { account: submitter.address, gas: MAX_TX_GAS, ...quote.fees };
     const stateOverride = [{ address: submitter.address, balance: SIMULATED_SENDER_BALANCE }];
 
-    if (requestWitness) {
-      const execution = {
-        call: toRelayCall(request, params.args, preconditionWitness),
-        outbox: toOutboxWitness(requestWitness),
-      };
-      const call = {
-        address: vault,
-        abi: RelayVaultAbi,
-        functionName: 'executeAndClaim',
-        args: [execution],
-      } as const;
-      const { result: payment } = await l1.simulateContract({ ...call, ...sender, stateOverride });
-      const gas = await l1.estimateContractGas({ ...call, ...sender });
-      const tipProver =
-        request.latencyTip > 0n
-          ? await l1.readContract({ ...call, functionName: 'latencyTipProver', args: [request, execution.outbox] })
-          : zeroAddress;
-      const earned = isAddressEqual(tipProver, submitter.address);
-      const relayPayment = earned ? payment - request.latencyTip : payment;
-      const relayGas = earned ? gas - LATENCY_TIP_REFUND_GAS : gas;
-      if (!this.#covers(`Relay request ${id}`, relayPayment, relayGas, quote)) {
-        return false;
-      }
-      const tx = { to: vault, data: encodeFunctionData(call), gas: withBuffer(gas), ...quote.fees };
-      if (!(await this.#passesScreening(tracked, tx))) {
-        return false;
-      }
-      await this.#send(
-        tx,
-        {
-          onSuccess: () => {
-            this.pending.delete(id);
-            if (this.coveredTips.delete(id)) {
-              this.#save();
-            }
-            this.log.info(`Executed and claimed relay request ${id} for ${payment} AZTEC wei`);
-          },
-        },
-        tracked,
-      );
-      return true;
-    }
-
     const call = {
       address: executor,
       abi: RelayExecutorAbi,
@@ -541,7 +497,20 @@ export class Relayer {
     const { result: gasPayment } = await l1.simulateContract({ ...call, ...sender, stateOverride });
     const gas = await l1.estimateContractGas({ ...call, ...sender });
     const payment = gasPayment + request.relayTip;
-    const claimGas = CLAIM_GAS_ALLOWANCE + (request.latencyTip > 0n ? LATENCY_TIP_GAS_ALLOWANCE : 0n);
+    const requestWitness =
+      request.latencyTip > 0n ? await node.getL2ToL1MembershipWitness(tracked.txHash, tracked.leaf) : undefined;
+    const earned =
+      requestWitness !== undefined &&
+      isAddressEqual(
+        await l1.readContract({
+          address: vault,
+          abi: RelayVaultAbi,
+          functionName: 'latencyTipProver',
+          args: [request, toOutboxWitness(requestWitness)],
+        }),
+        submitter.address,
+      );
+    const claimGas = earned ? 0n : CLAIM_GAS_ALLOWANCE + (request.latencyTip > 0n ? LATENCY_TIP_GAS_ALLOWANCE : 0n);
     if (!this.#covers(`Relay request ${id}`, payment, gas + claimGas, quote)) {
       return false;
     }

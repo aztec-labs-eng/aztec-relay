@@ -11,7 +11,7 @@ import {IRelayExecutor} from "@core/interfaces/IRelayExecutor.sol";
 import {IRelayVault} from "@core/interfaces/IRelayVault.sol";
 import {ProofTimestamper} from "@core/ProofTimestamper.sol";
 import {RelayExecutor} from "@core/RelayExecutor.sol";
-import {Claim, Execution, OutboxWitness, RelayCall, RelayRequest} from "@core/RelayLib.sol";
+import {Claim, OutboxWitness, RelayCall, RelayRequest} from "@core/RelayLib.sol";
 import {RelayVault} from "@core/RelayVault.sol";
 import {ERC20} from "@oz/token/ERC20/ERC20.sol";
 import {Test} from "forge-std/Test.sol";
@@ -82,9 +82,10 @@ contract RelayVaultTest is Test {
 
   function test_paysTheLatencyTipToTheFirstProver() public {
     _prove();
+    _execute();
     vm.expectEmit(address(vault));
     emit IRelayVault.LatencyTipPaid(Hash.sha256ToField(abi.encode(relayCall.request)), prover, LATENCY_TIP);
-    uint256 payment = _executeAndClaim();
+    uint256 payment = _claim();
     assertEq(payment, relayCall.request.relayTip);
     assertEq(token.balanceOf(relayer), payment);
     assertEq(token.balanceOf(prover), LATENCY_TIP);
@@ -94,11 +95,12 @@ contract RelayVaultTest is Test {
   function test_addsTheLatencyTipToThePaymentOfTheFirstProver() public {
     vm.mockCall(rollup, abi.encodeWithSelector(IRollup.getFirstProvenBy.selector, CHECKPOINT), abi.encode(relayer));
     _prove();
+    _execute();
     vm.expectEmit(address(vault));
     emit IRelayVault.Claimed(
       Hash.sha256ToField(abi.encode(relayCall.request)), relayer, relayCall.request.relayTip + LATENCY_TIP
     );
-    uint256 payment = _executeAndClaim();
+    uint256 payment = _claim();
     assertEq(payment, relayCall.request.relayTip + LATENCY_TIP);
     assertEq(token.balanceOf(relayer), payment);
   }
@@ -106,13 +108,15 @@ contract RelayVaultTest is Test {
   function test_returnsALateLatencyTipToTheApp() public {
     vm.warp(relayCall.request.latencyDeadline + 1);
     _prove();
-    _executeAndClaim();
+    _execute();
+    _claim();
     assertEq(token.balanceOf(prover), 0);
     assertEq(vault.remainders(APP), _maxGasPayment() + LATENCY_TIP);
   }
 
   function test_returnsTheLatencyTipToTheAppWithoutARecordedProof() public {
-    _executeAndClaim();
+    _execute();
+    _claim();
     assertEq(token.balanceOf(prover), 0);
     assertEq(vault.remainders(APP), _maxGasPayment() + LATENCY_TIP);
   }
@@ -120,20 +124,9 @@ contract RelayVaultTest is Test {
   function test_returnsTheLatencyTipOfAZeroProverToTheApp() public {
     vm.mockCall(rollup, abi.encodeWithSelector(IRollup.getFirstProvenBy.selector, CHECKPOINT), abi.encode(address(0)));
     _prove();
-    _executeAndClaim();
+    _execute();
+    _claim();
     assertEq(vault.remainders(APP), _maxGasPayment() + LATENCY_TIP);
-  }
-
-  function test_aClaimPaysTheLatencyTip() public {
-    vm.prank(relayer);
-    executor.execute(relayCall);
-    _prove();
-    Claim[] memory claims = new Claim[](1);
-    claims[0] = Claim(relayCall.request, witness);
-    vm.prank(relayer);
-    vault.claim(claims);
-    assertEq(token.balanceOf(relayer), relayCall.request.relayTip);
-    assertEq(token.balanceOf(prover), LATENCY_TIP);
   }
 
   function test_onlyTheFirstRelayerToRunARequestIsPaid() public {
@@ -146,8 +139,6 @@ contract RelayVaultTest is Test {
     vm.startPrank(makeAddr("other relayer"));
     vm.expectRevert(IRelayExecutor.AlreadyExecuted.selector);
     executor.execute(relayCall);
-    vm.expectRevert(IRelayExecutor.AlreadyExecuted.selector);
-    vault.executeAndClaim(Execution(relayCall, witness));
     vm.expectRevert(abi.encodeWithSelector(IRelayVault.ReceiptNotFound.selector, 0));
     vault.claim(claims);
     vm.stopPrank();
@@ -158,8 +149,9 @@ contract RelayVaultTest is Test {
     assertEq(token.balanceOf(relayer), gasPayment + relayCall.request.relayTip);
   }
 
-  function test_aRequestThatWasExecutedAndClaimedCannotRunAgain() public {
-    _executeAndClaim();
+  function test_aClaimedRequestCannotRunAgain() public {
+    _execute();
+    _claim();
     vm.prank(makeAddr("other relayer"));
     vm.expectRevert(IRelayExecutor.AlreadyExecuted.selector);
     executor.execute(relayCall);
@@ -239,9 +231,16 @@ contract RelayVaultTest is Test {
     timestamper.submitEpochRootProof(args);
   }
 
-  function _executeAndClaim() internal returns (uint256) {
+  function _execute() internal {
     vm.prank(relayer);
-    return vault.executeAndClaim(Execution(relayCall, witness));
+    executor.execute(relayCall);
+  }
+
+  function _claim() internal returns (uint256) {
+    Claim[] memory claims = new Claim[](1);
+    claims[0] = Claim(relayCall.request, witness);
+    vm.prank(relayer);
+    return vault.claim(claims);
   }
 
   function _maxGasPayment() internal view returns (uint256) {

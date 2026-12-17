@@ -103,17 +103,15 @@ A relayer with a prover node starts a partial epoch proof when the latency tips 
 
 ## Receipts
 
-A call can run before a proof puts its request message in the Outbox, so the vault pays the relayer later, against
-a receipt. A receipt names the one relayer that can claim the request, and its gas payment. A receipt also
+A call can run before a proof puts its request message in the Outbox, so the vault pays the relayer later, in a claim
+against a receipt. The relayer claims later even when the message is already in the Outbox, so that it can claim in
+batches. A receipt names the one relayer that can claim the request, and its gas payment. A receipt also
 prevents re-execution: the executor rejects a request that has one. Otherwise a second relayer could run the call again
 and take the payment, and the relayer whose run is not paid would lose its gas.
 
 If the request's block is dropped or pruned, the request message never reaches the Outbox, and the relayer is paid
 only if the app sends the same request again. This risk is accepted. Once sequencers relay, the proposer and the
 relayer are likely to be the same entity, and the risk will goes away.
-
-When the request message is already in the Outbox, `executeAndClaim` runs and pays in one transaction. It leaves a
-receipt too, in the vault's name, only to prevent re-execution.
 
 ## Payment
 
@@ -146,7 +144,7 @@ avoids that by sending through Flashbots Protect endpoint that drops reverting t
 A relayer sends no transaction above 2^24 gas, so that `gasleft()` sees all the gas a call spends (EIP-8037). A
 request whose `gasLimit` does not fit in such a transaction is never relayed.
 
-There will be multiple relayers in competition with each other. Hence we do not need to worry about relaying liveness, and a relayer can treat each relay request as an ephemeral piece of data.
+There will be multiple relayers in competition with each other. Hence we do not need to worry about relaying liveness, and a relayer can treat each relay request it has not run as an ephemeral piece of data. Once it runs a request, only it can claim the payment, so it keeps the request until the claim.
 
 ## Possible future redesign
 

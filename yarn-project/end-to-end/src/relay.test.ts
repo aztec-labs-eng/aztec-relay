@@ -147,7 +147,24 @@ describe('relay', () => {
       })
     ).length > 0;
 
-  const warpNearRefund = (sent: SentRequest) => t.warpL1To(lastDeadline(sent.request) + CLAIM_WINDOW - 1800n);
+  const claim = async ({ request, receipt, id }: SentRequest) =>
+    ({
+      address: t.vault,
+      abi: [...RelayVaultAbi, ...OutboxAbi],
+      functionName: 'claim',
+      args: [[{ request, outbox: await t.outboxWitness(receipt.txHash, id) }]],
+    }) as const;
+
+  const execute = ({ request, params }: SentRequest) =>
+    ({
+      address: t.executor,
+      abi: RelayExecutorAbi,
+      functionName: 'execute',
+      args: [toRelayCall(request, params.args)],
+    }) as const;
+
+  const warpNearRefund = ({ request }: Pick<SentRequest, 'request'>) =>
+    t.warpL1To(lastDeadline(request) + CLAIM_WINDOW - 1800n);
 
   const refund = async (sent: SentRequest) =>
     ({
@@ -439,14 +456,7 @@ describe('relay', () => {
         ),
       }),
     );
-    await t.sendL1(
-      await t.l1.writeContract({
-        address: t.executor,
-        abi: RelayExecutorAbi,
-        functionName: 'execute',
-        args: [toRelayCall(first.request, first.params.args)],
-      }),
-    );
+    await t.sendL1(await t.l1.writeContract(execute(first)));
 
     relayer = t.startRelayer();
     const later = await t.requestRelay(await sweepParams());
@@ -479,21 +489,15 @@ describe('relay', () => {
 
     await t.prove(receipt);
     await retryUntil(async () => (await recipientBalance()) === EXIT_AMOUNT, 'exit executed', 60, 0.5);
+    expect(await t.aztecBalance(t.relayerAddress)).toEqual(relayerBalance);
 
-    // One L1 transaction ran the exit and paid the relayer.
-    const [claimed] = await t.l1.getContractEvents({
-      address: t.vault,
-      abi: RelayVaultAbi,
-      eventName: 'Claimed',
-      args: { relayer: t.relayerAddress },
-      fromBlock: (await t.l1.getBlockNumber()) - 5n,
-    });
-    const claimReceipt = await t.l1.getTransactionReceipt({ hash: claimed.transactionHash });
-    expect(parseEventLogs({ abi: RelayExecutorAbi, eventName: 'CallExecuted', logs: claimReceipt.logs })).toHaveLength(
-      1,
+    await warpNearRefund({ request: toRelayRequest(t.app, params) });
+    await retryUntil(
+      async () => (await t.aztecBalance(t.relayerAddress)) > relayerBalance + RELAY_TIP,
+      'paid',
+      60,
+      0.5,
     );
-    expect(await t.aztecBalance(t.relayerAddress)).toEqual(relayerBalance + claimed.args.payment!);
-    expect(claimed.args.payment!).toBeGreaterThan(RELAY_TIP);
   });
 
   it('exit in another tx', async () => {
@@ -510,6 +514,7 @@ describe('relay', () => {
 
     await t.prove(sent.receipt);
     await retryUntil(async () => (await recipientBalance()) === EXIT_AMOUNT, 'exit executed', 60, 0.5);
+    await warpNearRefund(sent);
     await retryUntil(
       async () => (await t.aztecBalance(t.relayerAddress)) > relayerBalance + RELAY_TIP,
       'paid',
@@ -586,14 +591,6 @@ describe('relay', () => {
     await retryUntil(() => isSwept(sent.params), 'request executed', { deadline: backoffEnd }, 0.5);
   });
 
-  const executeAndClaim = async ({ request, params, receipt, id }: SentRequest) =>
-    ({
-      address: t.vault,
-      abi: [...RelayVaultAbi, ...OutboxAbi],
-      functionName: 'executeAndClaim',
-      args: [{ call: toRelayCall(request, params.args), outbox: await t.outboxWitness(receipt.txHash, id) }],
-    }) as const;
-
   it('latency tip', async () => {
     const balance = await t.ledgerBalance();
 
@@ -605,9 +602,10 @@ describe('relay', () => {
     await t.proveAs(prover);
     await t.timestampProvenTip();
 
+    await t.sendL1(await t.l1.writeContract(execute(sent)));
     const proverBalance = await t.aztecBalance(prover);
     const remainder = await t.remainder();
-    const { logs } = await t.sendL1(await t.l1.writeContract(await executeAndClaim(sent)));
+    const { logs } = await t.sendL1(await t.l1.writeContract(await claim(sent)));
     const [claimed] = parseEventLogs({ abi: RelayVaultAbi, eventName: 'Claimed', logs });
     const [paid] = parseEventLogs({ abi: RelayVaultAbi, eventName: 'LatencyTipPaid', logs });
     expect(paid.args).toEqual({ requestId: sent.id, prover, amount: LATENCY_TIP });
@@ -631,7 +629,6 @@ describe('relay', () => {
     expect(await t.aztecBalance(prover)).toEqual(proverBalance + LATENCY_TIP);
     expect(await t.remainder()).toEqual(remainder + maxGasPayment(sent.request) + RELAY_TIP);
     await expect(t.l1.simulateContract(await refund(sent))).rejects.toThrow(/Outbox__AlreadyNullified/);
-    await expect(t.l1.simulateContract(await executeAndClaim(sent))).rejects.toThrow(/Outbox__AlreadyNullified/);
   });
 
   it('latency tip proven late', async () => {
@@ -740,34 +737,20 @@ describe('relay', () => {
   it('paid or refunded', async () => {
     // The test is the relayer here: it runs two requests, and claims only the first.
     const sent = [await t.requestRelay(await sweepParams()), await t.requestRelay(await sweepParams())];
-    for (const { request, params } of sent) {
-      await t.sendL1(
-        await t.l1.writeContract({
-          address: t.executor,
-          abi: RelayExecutorAbi,
-          functionName: 'execute',
-          args: [toRelayCall(request, params.args)],
-        }),
-      );
+    for (const entry of sent) {
+      await t.sendL1(await t.l1.writeContract(execute(entry)));
     }
     await t.prove(sent[1].receipt);
-    const claim = async (i: number) =>
-      ({
-        address: t.vault,
-        abi: [...RelayVaultAbi, ...OutboxAbi],
-        functionName: 'claim',
-        args: [[{ request: sent[i].request, outbox: await t.outboxWitness(sent[i].receipt.txHash, sent[i].id) }]],
-      }) as const;
 
-    await expect(t.l1.simulateContract({ ...(await claim(0)), account: t.relayerAddress })).rejects.toThrow(
+    await expect(t.l1.simulateContract({ ...(await claim(sent[0])), account: t.relayerAddress })).rejects.toThrow(
       /ReceiptNotFound/,
     );
-    await t.sendL1(await t.l1.writeContract(await claim(0)));
+    await t.sendL1(await t.l1.writeContract(await claim(sent[0])));
     await t.warpL1To(sent[1].request.deadline + CLAIM_WINDOW + 1n);
     await expect(t.l1.simulateContract(await refund(sent[0]))).rejects.toThrow(/Outbox__AlreadyNullified/);
 
     await t.sendL1(await t.l1.writeContract(await refund(sent[1])));
-    await expect(t.l1.simulateContract(await claim(1))).rejects.toThrow(/Outbox__AlreadyNullified/);
+    await expect(t.l1.simulateContract(await claim(sent[1]))).rejects.toThrow(/Outbox__AlreadyNullified/);
   });
 
   it('repeated salt', async () => {

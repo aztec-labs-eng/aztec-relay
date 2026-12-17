@@ -45,11 +45,6 @@ struct Claim {
   OutboxWitness outbox;
 }
 
-struct Execution {
-  RelayCall call;
-  OutboxWitness outbox;
-}
-
 struct RelayReceipt {
   address relayer;
   uint96 gasPayment;

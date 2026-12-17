@@ -127,7 +127,7 @@ const SIMULATED_SENDER_BALANCE = 2n ** 128n;
 // A later `claim` of one request costs up to about 120k gas alone, and less in a batch. Only the first claim of an app
 // or of a relayer costs more.
 const CLAIM_GAS_ALLOWANCE = 120_000n;
-const LATENCY_TIP_GAS_ALLOWANCE = 170_000n;
+const LATENCY_TIP_GAS_ALLOWANCE = 100_000n;
 const LATENCY_TIP_REFUND_GAS = CLAIM_GAS_ALLOWANCE + LATENCY_TIP_GAS_ALLOWANCE;
 // As many claims as fit one tx under the gas cap.
 const MAX_CLAIMS_PER_TX = Number(MAX_TX_GAS / withBuffer(CLAIM_GAS_ALLOWANCE + LATENCY_TIP_GAS_ALLOWANCE));

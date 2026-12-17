@@ -174,3 +174,12 @@ user waits for them.
 Batching is also hard to build. A request that reverts must not revert the whole batch, and even if the batch survives,
 the gas of that request is unpaid, which makes the rest of the batch less profitable. It makes sense to solve this only
 once we figure out how to integrate the relayer into the Aztec node.
+[PR 14](https://github.com/aztec-labs-eng/aztec-relay/pull/14) is a prototype of batching, in which a call that fails
+does not revert the batch.
+
+### Settling requests in their receipts
+
+A claim usually creates a storage slot, because the Outbox records that the request message is consumed. The vault could
+instead only check the message, and mark the request as settled in its receipt, which is an existing slot. In a
+prototype that saved about 23k gas per sweep, so we do not do it yet. It might be worth adding when we redeploy for
+Glamsterdam, which makes a new slot cost about 98k gas instead of 20k (EIP-8037). It then saved about 98k per sweep.

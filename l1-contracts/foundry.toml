@@ -6,8 +6,7 @@ build_info = false
 solc = "0.8.30"
 evm_version = "osaka"
 optimizer = true
-# Matches aztec-packages l1-contracts, where the design doc's gas estimates were measured.
-optimizer_runs = 100
+optimizer_runs = 1_000_000
 auto_detect_solc = false
 # Append no metadata hash, so CREATE2 addresses depend on compiled code and compiler settings, not on comments,
 # file paths or remappings.

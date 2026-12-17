@@ -54,7 +54,6 @@ Then we roll out twice: first on Sepolia, where the prover node is easy to test,
 9. merge `new-relayers` branch and ship to prod.
 
 ## Followup work
-- Sanctions screening
 - Allow withdrawing from vault? (could be useful to migrate funds to new version)
 - Better relayer store than a simple JSON?
 - Consider replacing the relayer's `PROVING_COST_PER_CHECKPOINT` with a flat minimum profit per proof

@@ -46,7 +46,7 @@ import {
   toRelayRequest,
   toRequestRelayCall,
 } from '@aztec-relay/relay-lib';
-import { type ProverConfig, PublicSubmitter, Relayer, type Submitter } from '@aztec-relay/relayer';
+import { type ProverConfig, PublicSubmitter, Relayer, type Screener, type Submitter } from '@aztec-relay/relayer';
 
 import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -211,7 +211,8 @@ export class RelaySetup {
     submitter = new PublicSubmitter(this.relayerL1, this.relayerAccount, this.l1PollingIntervalMs),
     statePath = this.newStatePath(),
     prover,
-  }: { submitter?: Submitter; statePath?: string; prover?: ProverConfig } = {}): Relayer {
+    screener,
+  }: { submitter?: Submitter; statePath?: string; prover?: ProverConfig; screener?: Screener } = {}): Relayer {
     const relayer = new Relayer({
       node: this.context.aztecNode,
       l1: this.relayerL1,
@@ -220,6 +221,7 @@ export class RelaySetup {
       vault: this.vault,
       statePath,
       prover,
+      screener,
       pollIntervalMs: 500,
     });
     relayer.start();

@@ -1,18 +1,34 @@
 import { AztecAddress } from '@aztec-labs/aztec.js/addresses';
 import { createAztecNodeClient } from '@aztec-labs/aztec.js/node';
 import { EthAddress } from '@aztec-labs/foundation/eth-address';
+import { createLogger } from '@aztec-labs/foundation/log';
 import { RemoteSigner } from '@aztec-labs/node-keystore';
 import { createProverNodeAdminClient } from '@aztec-labs/stdlib/interfaces/server';
 
-import { type Address, type Hex, createPublicClient, defineChain, serializeTransaction } from 'viem';
+import {
+  type Address,
+  type Chain,
+  type Hex,
+  type PublicClient,
+  type Transport,
+  createPublicClient,
+  defineChain,
+  serializeTransaction,
+} from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import { mainnet } from 'viem/chains';
 
 import { redactedHttp } from './redacted_http.js';
 import { Relayer } from './relayer.js';
+import { OfacList } from './screening/ofac_list.js';
+import { PredicateClient } from './screening/predicate_client.js';
+import { Screener } from './screening/screener.js';
 import { FlashbotsSubmitter, PublicSubmitter, type TransactionAccount } from './submitter.js';
 
 const DEFAULT_FLASHBOTS_BLOCK_RANGE = 5;
+const PREDICATE_SETTINGS = ['PREDICATE_API_KEY', 'PREDICATE_VERIFICATION_HASH', 'PREDICATE_CHAIN'];
+
+const log = createLogger('aztec-relay:main');
 
 function env(name: string): string {
   const value = process.env[name];
@@ -38,6 +54,27 @@ async function createAccount(): Promise<TransactionAccount> {
       return serializeTransaction(transaction, signature.toViemTransactionSignature());
     },
   };
+}
+
+async function createScreener(l1: PublicClient<Transport, Chain>, sender: Address): Promise<Screener | undefined> {
+  const ofacScreening = process.env.OFAC_SCREENING ?? 'true';
+  if (ofacScreening !== 'true' && ofacScreening !== 'false') {
+    throw new Error('OFAC_SCREENING must be true or false');
+  }
+  const predicate = PREDICATE_SETTINGS.some(name => process.env[name])
+    ? new PredicateClient({
+        apiKey: env('PREDICATE_API_KEY'),
+        verificationHash: env('PREDICATE_VERIFICATION_HASH'),
+        chain: env('PREDICATE_CHAIN'),
+      })
+    : undefined;
+  const ofac = ofacScreening === 'true' ? await OfacList.start(process.env.OFAC_LIST_URL || undefined) : undefined;
+  if (!ofac && !predicate) {
+    log.warn('Sanctions screening is off');
+    return undefined;
+  }
+  log.info(`Sanctions screening is on: OFAC list ${ofac ? 'on' : 'off'}, Predicate ${predicate ? 'on' : 'off'}`);
+  return await Screener.create(l1, sender, { ofac, predicate });
 }
 
 async function main() {
@@ -88,6 +125,7 @@ async function main() {
     vault: env('RELAY_VAULT') as Address,
     statePath: env('RELAYER_STATE_PATH'),
     prover,
+    screener: await createScreener(l1, submitter.address),
   });
   relayer.start();
   process.once('SIGINT', () => void relayer.stop());

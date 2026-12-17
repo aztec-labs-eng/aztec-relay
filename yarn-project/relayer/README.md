@@ -26,12 +26,29 @@ yarn workspace @aztec-relay/relayer start
 | `PROVER_NODE_API_KEY` | Optional: its API key. |
 | `PROVING_COST_PER_CHECKPOINT` | With a prover node: the off-chain cost of proving one checkpoint, in AZTEC wei. |
 | `PROVING_SECONDS` | With a prover node: how long a proof takes to land on L1. |
+| `OFAC_SCREENING` | Optional: `false` turns off the check against OFAC's sanctions list, see below. On by default. |
+| `OFAC_LIST_URL` | Optional: another copy of OFAC's `SDN.XML`. |
+| `PREDICATE_API_KEY` | Optional: a Predicate API key. It turns on the check against a Predicate policy, see below. |
+| `PREDICATE_VERIFICATION_HASH` | With Predicate: the id of the policy. |
+| `PREDICATE_CHAIN` | With Predicate: its name for the L1, `ethereum` or `sepolia`. |
 
 On mainnet the relayer sends through Flashbots Protect, which drops a transaction that would revert. On any other
 chain it sends through `L1_RPC_URL` to the public mempool.
 
 The relayer claims its payments in batches, to share the transaction's fixed cost. It holds them until 10 are proven,
 or until one of them is an hour from its refund.
+
+## Sanctions screening
+
+Just before the relayer sends a request's L1 transaction, it simulates it and checks the request's target, every
+contract that emits a log, and both sides of each ERC-20 or ETH transfer. It drops the request if OFAC lists one of
+them or Predicate declines one. A target that acts differently once its transaction lands can still pay a listed
+address. Claims, refunds and recipients on other chains are not screened.
+
+- OFAC: on unless `OFAC_SCREENING=false`. When on, the relayer exits at startup if it cannot download the list. It
+  downloads it again every 24 hours and keeps the last one when that fails.
+- Predicate: on when `PREDICATE_API_KEY` is set. While Predicate does not answer, requests wait.
+- With either check on, `L1_RPC_URL` must support `eth_simulateV1`. The relayer checks it at startup.
 
 ## Latency tips
 

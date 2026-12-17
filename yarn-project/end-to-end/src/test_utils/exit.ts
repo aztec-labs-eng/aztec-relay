@@ -87,5 +87,5 @@ export async function prepareExit(t: RelaySetup) {
     salt: Fr.random().toString(),
   };
   const exit = bridge.methods.exit_to_l1_private(token.address, recipient, EXIT_AMOUNT, EthAddress.ZERO, nonce);
-  return { exit, authwit, params, recipientBalance };
+  return { exit, authwit, params, recipient, recipientBalance };
 }

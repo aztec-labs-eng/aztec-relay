@@ -1,6 +1,7 @@
 import { OutboxAbi } from '@aztec-foundation/l1-artifacts';
 import { BatchCall } from '@aztec-labs/aztec.js/contracts';
 import { Fr } from '@aztec-labs/aztec.js/fields';
+import { EthAddress } from '@aztec-labs/foundation/eth-address';
 import { retryUntil } from '@aztec-labs/foundation/retry';
 import { sleep } from '@aztec-labs/foundation/sleep';
 
@@ -18,14 +19,20 @@ import {
   toRelayCall,
   toRelayRequest,
 } from '@aztec-relay/relay-lib';
-import { FlashbotsSubmitter, type Relayer, loadState } from '@aztec-relay/relayer';
+import { FlashbotsSubmitter, OfacList, PredicateClient, type Relayer, Screener, loadState } from '@aztec-relay/relayer';
 
 import { randomBytes } from 'node:crypto';
+import { once } from 'node:events';
+import { type Server, createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { json } from 'node:stream/consumers';
 import {
+  type Address,
   type Hex,
   concat,
   custom,
   encodeFunctionData,
+  erc20Abi,
   keccak256,
   numberToHex,
   parseEventLogs,
@@ -50,6 +57,7 @@ const SWEEP_GAS_LIMIT = 100_000n;
 describe('relay', () => {
   let t: RelaySetup;
   let relayer: Relayer | undefined;
+  let predicateServer: Server | undefined;
 
   beforeAll(async () => {
     t = await RelaySetup.create();
@@ -66,6 +74,8 @@ describe('relay', () => {
   afterEach(async () => {
     await relayer?.stop();
     relayer = undefined;
+    predicateServer?.close();
+    predicateServer = undefined;
   });
 
   const randomField = () => Fr.random().toString();
@@ -95,6 +105,27 @@ describe('relay', () => {
       getJobs: () => Promise.resolve([]),
     };
     return { node, started };
+  };
+
+  const mockPredicate = async () => {
+    const policy = { screened: new Set<string>(), declined: new Set<string>(), down: false };
+    predicateServer = createServer((request, response) => {
+      void json(request).then(body => {
+        const { from } = body as { from: string };
+        policy.screened.add(from);
+        response.statusCode = policy.down ? 503 : 200;
+        response.end(`{"is_compliant":${!policy.declined.has(from)}}`);
+      });
+    });
+    await once(predicateServer.listen(0, '127.0.0.1'), 'listening');
+    const { port } = predicateServer.address() as AddressInfo;
+    const client = new PredicateClient({
+      apiKey: 'key',
+      verificationHash: 'policy',
+      chain: 'sepolia',
+      url: `http://127.0.0.1:${port}`,
+    });
+    return { client, policy };
   };
 
   const isSwept = (params: RelayRequestParams) =>
@@ -485,6 +516,59 @@ describe('relay', () => {
       60,
       0.5,
     );
+  });
+
+  it('drops a request that pays a sanctioned address', async () => {
+    const [listed, declined, other] = [1, 2, 3].map(() => EthAddress.random().toString());
+    const sdnList = `<sdnList><sdnEntry><idList><id>
+      <idType>Digital Currency Address - ETH</idType>
+      <idNumber>${listed}</idNumber>
+    </id></idList></sdnEntry></sdnList>`;
+    const { client, policy } = await mockPredicate();
+    policy.declined.add(declined);
+    const ofac = await OfacList.start(`data:text/xml,${encodeURIComponent(sdnList)}`);
+    relayer = t.startRelayer({
+      screener: await Screener.create(t.relayerL1, t.relayerAddress, { ofac, predicate: client }),
+    });
+
+    await t.sendL1(
+      await t.l1.writeContract({ address: t.aztec, abi: erc20Abi, functionName: 'transfer', args: [t.executor, 3n] }),
+    );
+    const pay = async (recipient: Address) =>
+      await t.requestRelay(
+        await sweepParams({
+          target: t.aztec,
+          ...splitCalldata(encodeFunctionData({ abi: erc20Abi, functionName: 'transfer', args: [recipient, 1n] })),
+        }),
+      );
+    await pay(listed);
+    await pay(declined);
+    await pay(other);
+
+    await retryUntil(async () => (await t.aztecBalance(other)) === 1n, 'other request executed', 60, 0.5);
+    expect(await t.aztecBalance(listed)).toEqual(0n);
+    expect(await t.aztecBalance(declined)).toEqual(0n);
+    expect([listed, declined, other].map(address => policy.screened.has(address))).toEqual([false, true, true]);
+  });
+
+  it('holds an exit until Predicate answers', async () => {
+    const { exit, authwit, params, recipient, recipientBalance } = await prepareExit(t);
+    const { client, policy } = await mockPredicate();
+    policy.down = true;
+    relayer = t.startRelayer({
+      screener: await Screener.create(t.relayerL1, t.relayerAddress, { predicate: client }),
+    });
+    const { receipt } = await new BatchCall(t.context.wallet, [exit, t.requestRelayCall(params)]).send({
+      from: t.app,
+      authWitnesses: [authwit],
+    });
+    await t.prove(receipt);
+    await retryUntil(() => Promise.resolve(policy.screened.has(recipient.toString())), 'exit screened', 60, 0.5);
+    await sleep(3000);
+    expect(await recipientBalance()).toEqual(0n);
+
+    policy.down = false;
+    await retryUntil(async () => (await recipientBalance()) === EXIT_AMOUNT, 'exit executed', 60, 0.5);
   });
 
   it('runs a request as soon as its precondition is proven, without waiting out its backoff', async () => {

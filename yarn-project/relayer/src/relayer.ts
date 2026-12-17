@@ -45,6 +45,7 @@ import {
   zeroAddress,
 } from 'viem';
 
+import type { Screener } from './screening/screener.js';
 import { type ExecutedRecord, type RequestRecord, loadState, saveState } from './store.js';
 import type { L1Tx, Submitter } from './submitter.js';
 
@@ -64,6 +65,7 @@ export interface RelayerConfig {
   // The file that keeps the executed requests and the covered latency tips across restarts.
   statePath: string;
   prover?: ProverConfig;
+  screener?: Screener;
   pollIntervalMs?: number;
 }
 
@@ -510,8 +512,12 @@ export class Relayer {
       if (!this.#covers(`Relay request ${id}`, relayPayment, relayGas, quote)) {
         return false;
       }
+      const tx = { to: vault, data: encodeFunctionData(call), gas: withBuffer(gas), ...quote.fees };
+      if (!(await this.#passesScreening(tracked, tx))) {
+        return false;
+      }
       await this.#send(
-        { to: vault, data: encodeFunctionData(call), gas: withBuffer(gas), ...quote.fees },
+        tx,
         {
           onSuccess: () => {
             this.pending.delete(id);
@@ -539,6 +545,10 @@ export class Relayer {
     if (!this.#covers(`Relay request ${id}`, payment, gas + claimGas, quote)) {
       return false;
     }
+    const tx = { to: executor, data: encodeFunctionData(call), gas: withBuffer(gas), ...quote.fees };
+    if (!(await this.#passesScreening(tracked, tx))) {
+      return false;
+    }
     // The entry is on disk before the tx can land, so a stop or a crash keeps it. A tx that lands leaves the entry
     // to the next `#resolve`. A tx that does not deletes it, and the request stays in `pending`.
     const forget = () => {
@@ -548,7 +558,7 @@ export class Relayer {
     };
     try {
       await this.#send(
-        { to: executor, data: encodeFunctionData(call), gas: withBuffer(gas), ...quote.fees },
+        tx,
         {
           onSigned: l1TxHash => {
             this.executed.set(id, { id, request, l2TxHash: tracked.txHash, l1TxHash, confirmed: false });
@@ -566,6 +576,22 @@ export class Relayer {
       // The tx did not go out.
       forget();
       throw err;
+    }
+    return true;
+  }
+
+  async #passesScreening({ id, request }: TrackedRequest, tx: L1Tx): Promise<boolean> {
+    let sanctioned: Address | undefined;
+    try {
+      sanctioned = await this.config.screener?.findSanctioned(request.target, tx);
+    } catch (err) {
+      this.log.warn(`Relay request ${id} cannot be screened now: ${String(err)}`);
+      return false;
+    }
+    if (sanctioned) {
+      this.pending.delete(id);
+      this.log.warn(`Relay request ${id} is dropped: sanctions screening rejects ${sanctioned}`);
+      return false;
     }
     return true;
   }

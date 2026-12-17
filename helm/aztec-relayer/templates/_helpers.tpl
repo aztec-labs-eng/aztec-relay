@@ -57,4 +57,9 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- end -}}
 {{- end -}}
 {{- end -}}
+{{- with .Values.predicate -}}
+{{- if and (or .apiKey .verificationHash .chain) (not (and .apiKey .verificationHash .chain)) -}}
+{{- fail "set all of predicate.apiKey, predicate.verificationHash and predicate.chain, or none" -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}

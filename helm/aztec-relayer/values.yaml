@@ -19,6 +19,14 @@ prover:
   provingCostPerCheckpoint: ""
   provingSeconds: ""
 
+ofac:
+  screening: true
+  listUrl: ""
+predicate:
+  apiKey: ""
+  verificationHash: ""
+  chain: ""
+
 logLevel: "info"
 env: {}
 

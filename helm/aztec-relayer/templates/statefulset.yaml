@@ -77,6 +77,23 @@ spec:
             - name: PROVING_SECONDS
               value: {{ .Values.prover.provingSeconds | quote }}
             {{- end }}
+            - name: OFAC_SCREENING
+              value: {{ .Values.ofac.screening | quote }}
+            {{- if .Values.ofac.listUrl }}
+            - name: OFAC_LIST_URL
+              value: {{ .Values.ofac.listUrl | quote }}
+            {{- end }}
+            {{- if .Values.predicate.apiKey }}
+            - name: PREDICATE_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "aztec-relayer.fullname" . }}
+                  key: PREDICATE_API_KEY
+            - name: PREDICATE_VERIFICATION_HASH
+              value: {{ .Values.predicate.verificationHash | quote }}
+            - name: PREDICATE_CHAIN
+              value: {{ .Values.predicate.chain | quote }}
+            {{- end }}
             {{- range $key, $value := .Values.env }}
             - name: {{ $key }}
               value: {{ $value | quote }}

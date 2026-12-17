@@ -105,9 +105,9 @@ A relayer with a prover node starts a partial epoch proof when the latency tips 
 
 A call can run before a proof puts its request message in the Outbox, so the vault pays the relayer later, in a claim
 against a receipt. The relayer claims later even when the message is already in the Outbox, so that it can claim in
-batches. A receipt names the one relayer that can claim the request, and its gas payment. A receipt also
-prevents re-execution: the executor rejects a request that has one. Otherwise a second relayer could run the call again
-and take the payment, and the relayer whose run is not paid would lose its gas.
+batches when L1 gas is cheap. A receipt names the one relayer that can claim the request, and its gas payment. A
+receipt also prevents re-execution: the executor rejects a request that has one. Otherwise a second relayer could run
+the call again and take the payment, and the relayer whose run is not paid would lose its gas.
 
 If the request's block is dropped or pruned, the request message never reaches the Outbox, and the relayer is paid
 only if the app sends the same request again. This risk is accepted. Once sequencers relay, the proposer and the

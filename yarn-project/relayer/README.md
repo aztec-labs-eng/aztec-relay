@@ -35,8 +35,18 @@ yarn workspace @aztec-relay/relayer start
 On mainnet the relayer sends through Flashbots Protect, which drops a transaction that would revert. On any other
 chain it sends through `L1_RPC_URL` to the public mempool.
 
-The relayer claims its payments in batches, to share the transaction's fixed cost. It holds them until 10 are proven,
-or until one of them is an hour from its refund.
+## Claims
+
+The relayer claims each payment in a later transaction, and has at least 24 hours to do so, so it waits for cheap L1
+gas. It claims every proven request when the next block's base fee is at or below the claim base fee: the 10th
+percentile of the base fees of the last 7 × 1,024 blocks, about 24 hours. It reads the claim base fee every 5 minutes.
+A request an hour from its refund is claimed at any base fee, so that the relayer does not lose its payment. While the
+relayer cannot read the claim base fee, it claims only such requests.
+
+The relayer prices the gas of a request's claim at the claim base fee, so a request's relay tip pays for its claim at
+that price. A wallet can read the same price with `claimBaseFee` from `@aztec-relay/relay-lib`.
+
+`L1_RPC_URL` must serve `eth_feeHistory` as far back as 7 × 1,024 blocks, in calls of 1,024 blocks.
 
 ## Sanctions screening
 

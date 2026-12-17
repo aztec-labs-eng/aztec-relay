@@ -236,6 +236,11 @@ export class RelaySetup {
     await this.context.ethCheatCodes.mine();
   }
 
+  async setNextL1BaseFee(baseFee: bigint): Promise<void> {
+    await this.context.ethCheatCodes.setNextBlockBaseFeePerGas(baseFee);
+    await this.mineL1Block();
+  }
+
   async l1Time(): Promise<bigint> {
     return (await this.l1.getBlock()).timestamp;
   }

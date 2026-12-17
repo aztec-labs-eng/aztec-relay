@@ -19,6 +19,7 @@ import {
   type OutboxWitness,
   type RelayRequest,
   type RelayRequestParams,
+  claimBaseFee,
   computeRequestId,
   decodeRelayRequests,
   feeAssetToEth,
@@ -131,8 +132,8 @@ const LATENCY_TIP_GAS_ALLOWANCE = 100_000n;
 const LATENCY_TIP_REFUND_GAS = CLAIM_GAS_ALLOWANCE + LATENCY_TIP_GAS_ALLOWANCE;
 // As many claims as fit one tx under the gas cap.
 const MAX_CLAIMS_PER_TX = Number(MAX_TX_GAS / withBuffer(CLAIM_GAS_ALLOWANCE + LATENCY_TIP_GAS_ALLOWANCE));
-const CLAIM_BATCH_SIZE = 10;
 const CLAIM_MARGIN = 60n * 60n;
+const CLAIM_BASE_FEE_REFRESH_MS = 5 * 60 * 1000;
 const PROOF_GAS = 1_500_000n;
 const PROOF_GAS_PER_CHECKPOINT = 37_000n;
 const PROVER_NODE_SYNC_MS = 1000;
@@ -153,6 +154,7 @@ export class Relayer {
   private readonly inFlight: InFlightTx[] = [];
   private scanned?: L2BlockId;
   private provenBlockNumber?: number;
+  private claimBaseFeeCache?: { value: bigint; refreshAt: number };
   private l1Context?: {
     executor: Address;
     rollup: Address;
@@ -385,11 +387,12 @@ export class Relayer {
     }
     const lastBlock = last.startBlock + last.blockCount - 1;
     const quote = await this.#quote();
+    const refundCost = gasCost(LATENCY_TIP_REFUND_GAS, quote.baseFee, quote);
     const covered = unproven.filter(
       ({ id, request, blockNumber }) =>
         blockNumber <= lastBlock &&
         request.latencyDeadline >= timestamp + prover.provingSeconds &&
-        this.#covers(`The latency tip of relay request ${id}`, request.latencyTip, LATENCY_TIP_REFUND_GAS, quote),
+        this.#covers(`The latency tip of relay request ${id}`, request.latencyTip, refundCost, quote),
     );
     if (covered.length === 0) {
       return;
@@ -397,8 +400,9 @@ export class Relayer {
     const reward = covered.reduce((sum, { request }) => sum + request.latencyTip, 0n);
     const count = BigInt(checkpoints.length);
     const gas = PROOF_GAS + PROOF_GAS_PER_CHECKPOINT * count + LATENCY_TIP_REFUND_GAS * BigInt(covered.length);
+    const cost = gasCost(gas, quote.baseFee, quote);
     const what = `The proof of epoch ${epochNumber} through checkpoint ${last.checkpointNumber}`;
-    if (!this.#covers(what, reward - prover.provingCostPerCheckpoint * count, gas, quote)) {
+    if (!this.#covers(what, reward - prover.provingCostPerCheckpoint * count, cost, quote)) {
       return;
     }
     for (const { id, request, txHash } of covered) {
@@ -419,6 +423,7 @@ export class Relayer {
     const { executor } = await this.#context();
     const [{ number, timestamp }, quote] = await Promise.all([l1.getBlock(), this.#quote()]);
     const fromBlock = number > L1_BLOCKS_PER_DAY ? number - L1_BLOCKS_PER_DAY : 0n;
+    const txBaseCost = gasCost(TX_BASE_GAS, quote.baseFee, quote);
     const now = Date.now();
     for (const tracked of [...this.pending.values()].sort((a, b) => a.failedTxs - b.failedTxs)) {
       const { id, request } = tracked;
@@ -431,7 +436,7 @@ export class Relayer {
         continue;
       }
       const tips = request.relayTip + (prover ? request.latencyTip : 0n);
-      if (!this.#covers(`The tips of relay request ${id}`, tips, TX_BASE_GAS, quote)) {
+      if (!this.#covers(`The tips of relay request ${id}`, tips, txBaseCost, quote)) {
         continue;
       }
       try {
@@ -511,7 +516,8 @@ export class Relayer {
         submitter.address,
       );
     const claimGas = earned ? 0n : CLAIM_GAS_ALLOWANCE + (request.latencyTip > 0n ? LATENCY_TIP_GAS_ALLOWANCE : 0n);
-    if (!this.#covers(`Relay request ${id}`, payment, gas + claimGas, quote)) {
+    const cost = gasCost(gas, quote.baseFee, quote) + gasCost(claimGas, await this.#claimBaseFee(), quote);
+    if (!this.#covers(`Relay request ${id}`, payment, cost, quote)) {
       return false;
     }
     const tx = { to: executor, data: encodeFunctionData(call), gas: withBuffer(gas), ...quote.fees };
@@ -603,15 +609,19 @@ export class Relayer {
     }
     const { node, l1, submitter, vault } = this.config;
     const { claimWindow, domain } = await this.#context();
-    const { timestamp } = await l1.getBlock();
-    const isClosing = ({ request }: { request: RelayRequest }) =>
-      lastDeadline(request) + claimWindow <= timestamp + CLAIM_MARGIN;
+    const [{ timestamp }, next] = await Promise.all([l1.getBlock(), l1.getBlock({ blockTag: 'pending' })]);
+    const isClosing = ({ request }: ExecutedRequest) => lastDeadline(request) + claimWindow <= timestamp + CLAIM_MARGIN;
+    const isCheap = await this.#claimBaseFee().then(
+      threshold => (next.baseFeePerGas ?? 0n) <= threshold,
+      err => {
+        this.log.warn(`Cannot read the claim base fee now, so only closing requests are claimed: ${String(err)}`);
+        return false;
+      },
+    );
     const confirmed = [...this.executed.values()].filter(entry => entry.confirmed);
-    if (confirmed.length < CLAIM_BATCH_SIZE && !confirmed.some(isClosing)) {
-      return;
-    }
+    const due = isCheap ? confirmed : confirmed.filter(isClosing);
     const proven = [];
-    for (const { id, request, l2TxHash } of confirmed) {
+    for (const { id, request, l2TxHash } of due) {
       let witness: L2ToL1MembershipWitness | undefined;
       try {
         witness = await node.getL2ToL1MembershipWitness(l2TxHash, requestMessageLeaf(id, domain));
@@ -629,9 +639,6 @@ export class Relayer {
         continue;
       }
       proven.push({ id, request, witness });
-    }
-    if (proven.length < CLAIM_BATCH_SIZE && !proven.some(isClosing)) {
-      return;
     }
     // The estimate fails above the gas cap, so no claim tx goes out with less gas than it needs.
     const call = {
@@ -701,8 +708,9 @@ export class Relayer {
       return;
     }
     const quote = await this.#quote();
+    const refundCost = gasCost(LATENCY_TIP_REFUND_GAS, quote.baseFee, quote);
     for (const { id, request, l2TxHash } of due) {
-      if (!this.#covers(`The latency tip of relay request ${id}`, request.latencyTip, LATENCY_TIP_REFUND_GAS, quote)) {
+      if (!this.#covers(`The latency tip of relay request ${id}`, request.latencyTip, refundCost, quote)) {
         continue;
       }
       const drop = (why: string) => {
@@ -732,7 +740,8 @@ export class Relayer {
           continue;
         }
         const gas = await l1.estimateContractGas({ ...call, account: submitter.address });
-        if (!this.#covers(`The latency tip of relay request ${id}`, request.latencyTip, gas, quote)) {
+        const cost = gasCost(gas, quote.baseFee, quote);
+        if (!this.#covers(`The latency tip of relay request ${id}`, request.latencyTip, cost, quote)) {
           continue;
         }
         await this.#send(
@@ -766,6 +775,15 @@ export class Relayer {
     return { fees, baseFee: block.baseFeePerGas ?? 0n, ethPerFeeAsset };
   }
 
+  async #claimBaseFee(): Promise<bigint> {
+    if (this.claimBaseFeeCache === undefined || Date.now() >= this.claimBaseFeeCache.refreshAt) {
+      const value = await claimBaseFee(this.config.l1);
+      this.claimBaseFeeCache = { value, refreshAt: Date.now() + CLAIM_BASE_FEE_REFRESH_MS };
+      this.log.verbose(`The claim base fee is ${value} wei`);
+    }
+    return this.claimBaseFeeCache.value;
+  }
+
   #save(): void {
     saveState(this.config.statePath, {
       executed: [...this.executed.values()],
@@ -773,8 +791,7 @@ export class Relayer {
     });
   }
 
-  #covers(what: string, payment: bigint, gas: bigint, quote: Quote): boolean {
-    const cost = gas * (quote.baseFee + quote.fees.maxPriorityFeePerGas);
+  #covers(what: string, payment: bigint, cost: bigint, quote: Quote): boolean {
     const paymentInEth = feeAssetToEth(payment, quote.ethPerFeeAsset);
     if (paymentInEth < cost) {
       this.log.debug(`${what} pays ${paymentInEth} wei, below its cost of ${cost} wei`);
@@ -810,6 +827,10 @@ function backoffMs(failures: number): number {
 
 function isRevert(err: unknown): boolean {
   return err instanceof BaseError && err.walk(cause => cause instanceof ContractFunctionRevertedError) !== null;
+}
+
+function gasCost(gas: bigint, baseFee: bigint, quote: Quote): bigint {
+  return gas * (baseFee + quote.fees.maxPriorityFeePerGas);
 }
 
 function withBuffer(gas: bigint): bigint {

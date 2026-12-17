@@ -36,6 +36,7 @@ import {
   keccak256,
   numberToHex,
   parseEventLogs,
+  parseGwei,
   parseTransaction,
   slice,
   toHex,
@@ -53,6 +54,7 @@ import {
 const DEPOSIT = 400n * 10n ** 18n;
 const LATENCY_TIP = 100n * 10n ** 18n;
 const SWEEP_GAS_LIMIT = 100_000n;
+const ABOVE_CLAIM_BASE_FEE = parseGwei('1');
 
 describe('relay', () => {
   let t: RelaySetup;
@@ -210,45 +212,55 @@ describe('relay', () => {
     expect(await t.remainder()).toEqual(remainder + maxGasPayment(sent.request) - gasCost);
   });
 
-  it('claims a batch of 10, or fewer an hour before a refund opens', async () => {
-    const batchParams: RelayRequestParams[] = [];
-    for (let i = 0; i < 10; i++) {
-      batchParams.push(await sweepParams({ deadline: (await t.l1Time()) + 3600n }));
-    }
-    await t.deposit(
-      batchParams.reduce((sum, params) => sum + params.gasLimit * params.maxAztecPerGas + params.relayTip, 0n),
-    );
-    relayer = t.startRelayer();
-    const runAndProve = async (params: RelayRequestParams[]) => {
+  it('claims when L1 gas is cheap, or only the closing request an hour before its refund opens', async () => {
+    const { baseFeePerGas } = await t.l1.getBlock();
+    const depositFor = (params: RelayRequestParams[]) =>
+      t.deposit(params.reduce((sum, p) => sum + p.gasLimit * p.maxAztecPerGas + p.relayTip, 0n));
+    const runAndHold = async (params: RelayRequestParams[]) => {
       const sent: SentRequest[] = [];
       for (const p of params) {
         sent.push(await t.requestRelay(p));
       }
       await retryUntil(async () => (await Promise.all(params.map(isSwept))).every(Boolean), 'executed', 120, 0.5);
+      await t.setNextL1BaseFee(ABOVE_CLAIM_BASE_FEE);
       await t.prove(sent.at(-1)!.receipt);
+      await sleep(3000);
+      expect((await Promise.all(sent.map(isClaimed))).some(Boolean)).toBe(false);
       return sent;
     };
+    relayer = t.startRelayer();
+    try {
+      const cheapParams: RelayRequestParams[] = [];
+      for (let i = 0; i < 2; i++) {
+        cheapParams.push(await sweepParams({ deadline: (await t.l1Time()) + 3600n }));
+      }
+      await depositFor(cheapParams);
+      const held = await runAndHold(cheapParams);
+      await t.setNextL1BaseFee(1n);
+      await retryUntil(async () => (await Promise.all(held.map(isClaimed))).every(Boolean), 'claimed', 60, 0.5);
+      const batch = await t.l1.getContractEvents({
+        address: t.vault,
+        abi: RelayVaultAbi,
+        eventName: 'Claimed',
+        args: { requestId: held.map(({ id }) => id), relayer: t.relayerAddress },
+        fromBlock: 0n,
+      });
+      expect(batch.map(({ transactionHash }) => transactionHash)).toEqual(Array(2).fill(batch[0].transactionHash));
 
-    const held = await runAndProve(batchParams.slice(0, 9));
-    await sleep(3000);
-    expect((await Promise.all(held.map(isClaimed))).some(Boolean)).toBe(false);
-
-    const [tenth] = await runAndProve(batchParams.slice(9));
-    await retryUntil(() => isClaimed(tenth), 'batch claimed', 60, 0.5);
-    const batch = await t.l1.getContractEvents({
-      address: t.vault,
-      abi: RelayVaultAbi,
-      eventName: 'Claimed',
-      args: { requestId: [...held, tenth].map(({ id }) => id), relayer: t.relayerAddress },
-      fromBlock: 0n,
-    });
-    expect(batch.map(({ transactionHash }) => transactionHash)).toEqual(Array(10).fill(batch[0].transactionHash));
-
-    const [last] = await runAndProve([await sweepParams()]);
-    await sleep(3000);
-    expect(await isClaimed(last)).toBe(false);
-    await warpNearRefund(last);
-    await retryUntil(() => isClaimed(last), 'claimed before its refund opens', 60, 0.5);
+      await t.setNextL1BaseFee(baseFeePerGas!);
+      const time = await t.l1Time();
+      const closingParams = [
+        await sweepParams({ deadline: time + 3600n }),
+        await sweepParams({ deadline: time + 3n * 3600n }),
+      ];
+      await depositFor(closingParams);
+      const [closing, later] = await runAndHold(closingParams);
+      await warpNearRefund(closing);
+      await retryUntil(() => isClaimed(closing), 'claimed before its refund opens', 60, 0.5);
+      expect(await isClaimed(later)).toBe(false);
+    } finally {
+      await t.setNextL1BaseFee(baseFeePerGas!);
+    }
   });
 
   it('every size', async () => {

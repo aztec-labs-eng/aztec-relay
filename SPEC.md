@@ -131,7 +131,9 @@ AZTEC in ETH, times 1e12. The executor reads both when the call runs, so executi
 
 `measuredGas` is the gas that the executor measures around its call to the target. It includes the `CALL` opcode's
 own cost, so it can exceed `request.gasLimit`. It covers nothing else, so the relay tip has to cover the rest: the
-executor's overhead, the claim and the priority fee.
+call's unused `gasLimit`, the executor's overhead, the claim and the priority fee. A relayer prices a call at its whole
+`gasLimit`, because a target can burn less gas in a simulation than on L1. So an app needs to set tight `gasLimit` if it
+doesn't want to overpay on the relayer tip.
 
 ## Relayer
 

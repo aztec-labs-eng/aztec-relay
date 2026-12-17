@@ -515,6 +515,7 @@ export class Relayer {
         }),
         submitter.address,
       );
+    // The relayer pays for its later claim, which also settles a latency tip. If it earned the tip, the tip pays.
     const claimGas = earned ? 0n : CLAIM_GAS_ALLOWANCE + (request.latencyTip > 0n ? LATENCY_TIP_GAS_ALLOWANCE : 0n);
     const cost = gasCost(gas, quote.baseFee, quote) + gasCost(claimGas, await this.#claimBaseFee(), quote);
     if (!this.#covers(`Relay request ${id}`, payment, cost, quote)) {

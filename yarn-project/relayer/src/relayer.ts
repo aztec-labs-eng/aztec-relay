@@ -610,12 +610,21 @@ export class Relayer {
     const { node, l1, submitter, vault } = this.config;
     const { claimWindow, domain } = await this.#context();
     const { timestamp } = await l1.getBlock();
+    const isClosing = ({ request }: { request: RelayRequest }) =>
+      lastDeadline(request) + claimWindow <= timestamp + CLAIM_MARGIN;
+    const confirmed = [...this.executed.values()].filter(entry => entry.confirmed);
+    if (confirmed.length < CLAIM_BATCH_SIZE && !confirmed.some(isClosing)) {
+      return;
+    }
     const proven = [];
-    for (const { id, request, l2TxHash, confirmed } of this.executed.values()) {
-      if (!confirmed) {
+    for (const { id, request, l2TxHash } of confirmed) {
+      let witness: L2ToL1MembershipWitness | undefined;
+      try {
+        witness = await node.getL2ToL1MembershipWitness(l2TxHash, requestMessageLeaf(id, domain));
+      } catch (err) {
+        this.log.warn(`Cannot read the witness of relay request ${id} now: ${String(err)}`);
         continue;
       }
-      const witness = await node.getL2ToL1MembershipWitness(l2TxHash, requestMessageLeaf(id, domain));
       if (!witness) {
         // Past the claim window, anyone can refund the request.
         if (lastDeadline(request) + claimWindow < timestamp) {
@@ -627,8 +636,7 @@ export class Relayer {
       }
       proven.push({ id, request, witness });
     }
-    const closing = proven.some(({ request }) => lastDeadline(request) + claimWindow <= timestamp + CLAIM_MARGIN);
-    if (proven.length < CLAIM_BATCH_SIZE && !closing) {
+    if (proven.length < CLAIM_BATCH_SIZE && !proven.some(isClosing)) {
       return;
     }
     // The estimate fails above the gas cap, so no claim tx goes out with less gas than it needs.
@@ -658,7 +666,6 @@ export class Relayer {
       }
       ids.push(id);
       claims.push(claim);
-      // The other claims go in the next poll.
       if (claims.length === MAX_CLAIMS_PER_TX) {
         break;
       }

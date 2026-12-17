@@ -150,15 +150,27 @@ There will be multiple relayers in competition with each other. Hence we do not 
 
 ## Possible future redesign
 
+### Dropping the `ProofTimestamper`
+
 The `ProofTimestamper` exists because the prover node sends the proof in its own transaction, so a later claim's time
-does not show when the proof landed.
+does not show when the proof landed. Instead, one transaction could:
 
-Ideally we would do all of these in 1 tx as it could allow us to significantly simplify the codebase:
+1. submit the proof to the Rollup,
+2. run the requests whose precondition messages the proof puts in the Outbox,
+3. claim each request's payment and latency tip.
 
-1. Submits the proof to the Rollup,
-2. relayes the relay requests whose precondition messages the proof puts in the Outbox,
-3. claims each request's payment and latency tip from its one request message.
+The vault could then check the latency deadline against `block.timestamp`. We could drop the `ProofTimestamper`, and the
+codebase would be much simpler. The design has to handle requests that revert, and front-running: someone could take the
+proof from the mempool and submit it first.
 
-If this was done then we can drop `ProofTimestamper.sol` as we could just use `block.timestamp` to evaluate the latency deadline as well.
+### Batching executions
 
-Note that this needs some designing as we need to handle front running (someone else getting proof from mempool and submitting it) and relay request reverts.
+A relayer runs each request in its own transaction. Batching several would save gas, about 70k per exit in a batch of
+five in a prototype. But for the best UX, each request should run as soon as possible after it is published on L2, so a
+batch could only hold requests from a very small window. That would take a huge number of users to be worthwhile. Exits
+wait for a proof, which can make several ready at once, but with few users that is rare. Claims are batched, because no
+user waits for them.
+
+Batching is also hard to build. A request that reverts must not revert the whole batch, and even if the batch survives,
+the gas of that request is unpaid, which makes the rest of the batch less profitable. It makes sense to solve this only
+once we figure out how to integrate the relayer into the Aztec node.

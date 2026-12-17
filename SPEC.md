@@ -74,8 +74,8 @@ is not in the figure. The dashed edge is the payment to the relayer.
    be long enough for a proof to cover the request, so that a relayer that executes just before the deadline can
    still claim.
 6. **Remainder.** Anyone can call `pushRemainder`, which sends an app's remainder to the ledger as another credit
-   message. The app cannot withdraw on L1, because L1 cannot tell who controls an L2 app. To take funds out, the app
-   calls `withdraw` on the ledger, which sends an L2-to-L1 message that the vault pays out.
+   message. The app cannot withdraw on L1, because L1 cannot tell who controls an L2 app. The ledger has no
+   withdrawal either, so an app's balance can only pay for relay requests.
 
 The vault keeps each app's remainder, and nothing per request.
 

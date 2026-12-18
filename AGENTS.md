@@ -85,3 +85,7 @@ All GitHub workflows must use only pinned GitHub Actions: `uses: owner/repo@<ful
 
 Do not write comments in any file, including doc comments, unless a human asks for one. The license header
 before `pragma` in Solidity files is the only exception.
+
+## Docs and specs
+
+Be VERY VERY CONCISE when it comes any docs or specs you produce

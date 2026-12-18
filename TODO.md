@@ -60,3 +60,7 @@ Then we roll out twice: first on Sepolia, where the prover node is easy to test,
     - The off-chain proving costs cents per proof, little next to the L1 gas and the race between provers, so one
       margin can cover it, the cost of a lost race and the error of the gas model
 - Who will be pushing the remainders back to the app? Shall we have the relayers do it as well?
+    - The app also has to refund its expired relay requests. A relayer calls `refund` only when it earned the
+      request's latency tip. The rest is left to the app, so that it can wait for cheap L1 gas.
+    - To refund, the app needs each request's fields and its L2 tx. The node drops a tx's payload once the tx is
+      finalized, so the app needs to somehow record each request when it is made.

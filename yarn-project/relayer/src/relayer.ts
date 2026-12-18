@@ -198,7 +198,7 @@ export class Relayer {
       // A claim that fails must not hold the executions back.
       await this.#claim().catch(err => this.log.warn(`Cannot claim now: ${String(err)}`));
       await this.#execute();
-      await this.#refund().catch(err => this.log.warn(`Cannot refund now: ${String(err)}`));
+      await this.#refundToCollectLatencyTips().catch(err => this.log.warn(`Cannot refund now: ${String(err)}`));
     } finally {
       // The poll ends when each of its txs is in a block or dead, so the next poll starts from the nonce of the chain.
       await this.#endPoll();
@@ -344,7 +344,7 @@ export class Relayer {
     }
   }
 
-  // Proves the next epoch when it holds an unproven latency tip and its latency tips pay for the proof.
+  // Proves the epoch of the oldest unproven latency tip when the sum of that epoch's latency tips pays for the proof.
   async #prove(): Promise<void> {
     const { node, l1, prover } = this.config;
     if (!prover || this.latencyTips.size === 0) {
@@ -695,7 +695,7 @@ export class Relayer {
     );
   }
 
-  async #refund(): Promise<void> {
+  async #refundToCollectLatencyTips(): Promise<void> {
     if (this.coveredTips.size === 0) {
       return;
     }

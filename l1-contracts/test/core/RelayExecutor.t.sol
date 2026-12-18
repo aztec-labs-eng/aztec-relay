@@ -89,16 +89,46 @@ contract RelayExecutorTest is Test {
 
   function test_recordsTheReceiptForTheCaller() public {
     vm.fee(7);
+    vm.txGasPrice(7);
     relayCall.request.maxAztecPerGas = 1e18;
     vm.recordLogs();
-    uint256 payment = executor.execute(relayCall);
+    uint256 gasUsed = executor.execute(relayCall);
     Vm.Log[] memory logs = vm.getRecordedLogs();
-    uint256 gasUsed = abi.decode(logs[0].data, (uint256));
     (address relayer, uint96 gasPayment) = executor.receipts(_id());
     assertGt(gasUsed, 0);
-    assertEq(payment, gasUsed * 7e12);
+    assertEq(abi.decode(logs[0].data, (uint256)), gasUsed);
     assertEq(relayer, address(this));
-    assertEq(gasPayment, payment);
+    assertEq(gasPayment, gasUsed * 7e12);
+  }
+
+  function test_paysThePriorityFeeOfTheTransaction() public {
+    vm.fee(7);
+    vm.txGasPrice(9);
+    relayCall.request.maxAztecPerGas = 1e18;
+    relayCall.request.maxPriorityAztecPerGas = 3e12;
+    uint256 gasUsed = executor.execute(relayCall);
+    (, uint96 gasPayment) = executor.receipts(_id());
+    assertEq(gasPayment, gasUsed * 9e12);
+  }
+
+  function test_capsThePriorityFeeAtTheRequestsMax() public {
+    vm.fee(7);
+    vm.txGasPrice(12);
+    relayCall.request.maxAztecPerGas = 1e18;
+    relayCall.request.maxPriorityAztecPerGas = 3e12;
+    uint256 gasUsed = executor.execute(relayCall);
+    (, uint96 gasPayment) = executor.receipts(_id());
+    assertEq(gasPayment, gasUsed * 10e12);
+  }
+
+  function test_capsTheBaseFeeAndThePriorityFeeTogether() public {
+    vm.fee(7);
+    vm.txGasPrice(12);
+    relayCall.request.maxAztecPerGas = 8e12;
+    relayCall.request.maxPriorityAztecPerGas = 3e12;
+    uint256 gasUsed = executor.execute(relayCall);
+    (, uint96 gasPayment) = executor.receipts(_id());
+    assertEq(gasPayment, gasUsed * 8e12);
   }
 
   function test_revertsOnARequestThatAlreadyRan() public {

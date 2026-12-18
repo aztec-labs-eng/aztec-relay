@@ -19,6 +19,7 @@ struct RelayRequest {
   bool hasPrecondition;
   uint64 gasLimit;
   uint128 maxAztecPerGas;
+  uint128 maxPriorityAztecPerGas;
   uint128 relayTip;
   uint64 deadline;
   uint128 latencyTip;
@@ -78,15 +79,25 @@ library RelayLib {
     return uint256(_request.gasLimit) * _request.maxAztecPerGas;
   }
 
-  function gasPayment(RelayRequest calldata _request, uint256 _gasUsed, uint256 _baseFee, uint256 _ethPerFeeAsset)
-    internal
-    pure
-    returns (uint256)
-  {
+  function gasPayment(
+    RelayRequest calldata _request,
+    uint256 _gasUsed,
+    uint256 _gasPrice,
+    uint256 _baseFee,
+    uint256 _ethPerFeeAsset
+  ) internal pure returns (uint256) {
     uint256 gasUsed = Math.min(_gasUsed, _request.gasLimit);
-    uint256 cost = FeeAssetValue.unwrap(
-      PriceLib.toFeeAsset(EthValue.wrap(gasUsed * _baseFee), EthPerFeeAssetE12.wrap(_ethPerFeeAsset))
-    );
-    return Math.min(cost, gasUsed * _request.maxAztecPerGas);
+    // What the relayer's transaction pays for the gas: the base fee plus its priority fee.
+    uint256 cost = _toFeeAsset(gasUsed * _gasPrice, _ethPerFeeAsset);
+    // The most the app pays at this base fee: the base fee plus its max priority fee.
+    uint256 priorityCap = _toFeeAsset(gasUsed * _baseFee, _ethPerFeeAsset) + gasUsed * _request.maxPriorityAztecPerGas;
+    // The most the app pays at any base fee.
+    uint256 cap = gasUsed * _request.maxAztecPerGas;
+    // The app pays the relayer's cost, up to its two caps.
+    return Math.min(Math.min(cost, priorityCap), cap);
+  }
+
+  function _toFeeAsset(uint256 _eth, uint256 _ethPerFeeAsset) private pure returns (uint256) {
+    return FeeAssetValue.unwrap(PriceLib.toFeeAsset(EthValue.wrap(_eth), EthPerFeeAssetE12.wrap(_ethPerFeeAsset)));
   }
 }

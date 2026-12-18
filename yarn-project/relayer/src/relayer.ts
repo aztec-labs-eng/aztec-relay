@@ -436,7 +436,16 @@ export class Relayer {
         continue;
       }
       const tips = request.relayTip + (prover ? request.latencyTip : 0n);
-      if (!this.#covers(`The tips of relay request ${id}`, tips, txBaseCost, quote)) {
+      if (
+        !this.#covers(`The tips of relay request ${id}`, tips, txBaseCost, quote) ||
+        !this.#covers(`A unit of gas of relay request ${id}`, request.maxAztecPerGas, quote.fees.maxFeePerGas, quote) ||
+        !this.#covers(
+          `The priority fee per gas of relay request ${id}`,
+          request.maxPriorityAztecPerGas,
+          quote.fees.maxPriorityFeePerGas,
+          quote,
+        )
+      ) {
         continue;
       }
       try {
@@ -487,7 +496,6 @@ export class Relayer {
       }
       preconditionWitness = toOutboxWitness(witness);
     }
-    // A simulation without fees runs with a base fee of zero on some nodes, and then prices the gas at zero.
     // The simulation runs at the gas cap. A node's default is above it, and there the executor would measure less
     // than it does in the tx.
     const sender = { account: submitter.address, gas: MAX_TX_GAS, ...quote.fees };
@@ -499,9 +507,8 @@ export class Relayer {
       functionName: 'execute',
       args: [toRelayCall(request, params.args, preconditionWitness)],
     } as const;
-    const { result: gasPayment } = await l1.simulateContract({ ...call, ...sender, stateOverride });
+    const { result: simulatedGasUsed } = await l1.simulateContract({ ...call, ...sender, stateOverride });
     const gas = await l1.estimateContractGas({ ...call, ...sender });
-    const payment = gasPayment + request.relayTip;
     const requestWitness =
       request.latencyTip > 0n ? await node.getL2ToL1MembershipWitness(tracked.txHash, tracked.leaf) : undefined;
     const earned =
@@ -517,8 +524,9 @@ export class Relayer {
       );
     // The relayer pays for its later claim, which also settles a latency tip. If it earned the tip, the tip pays.
     const claimGas = earned ? 0n : CLAIM_GAS_ALLOWANCE + (request.latencyTip > 0n ? LATENCY_TIP_GAS_ALLOWANCE : 0n);
-    const cost = gasCost(gas, quote.baseFee, quote) + gasCost(claimGas, await this.#claimBaseFee(), quote);
-    if (!this.#covers(`Relay request ${id}`, payment, cost, quote)) {
+    const cost =
+      gasCost(gas - simulatedGasUsed, quote.baseFee, quote) + gasCost(claimGas, await this.#claimBaseFee(), quote);
+    if (!this.#covers(`The relay tip of relay request ${id}`, request.relayTip, cost, quote)) {
       return false;
     }
     const tx = { to: executor, data: encodeFunctionData(call), gas: withBuffer(gas), ...quote.fees };

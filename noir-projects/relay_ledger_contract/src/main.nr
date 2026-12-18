@@ -115,6 +115,7 @@ pub contract RelayLedger {
             has_precondition: params.precondition_message.is_some(),
             gas_limit: params.gas_limit,
             max_aztec_per_gas: params.max_aztec_per_gas,
+            max_priority_aztec_per_gas: params.max_priority_aztec_per_gas,
             relay_tip: params.relay_tip,
             deadline: params.deadline,
             latency_tip: params.latency_tip,

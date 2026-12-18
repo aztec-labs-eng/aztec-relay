@@ -10,7 +10,7 @@ import { RELAY_ARGS_SIZES, type RelayArgsSize, packArgs, unpackArgs } from './ar
 import { type RelayRequest, computeArgsHash } from './request.js';
 
 const DEBIT_FIELDS = 2;
-const RELAY_PAYLOAD_FIELDS = 15;
+const RELAY_PAYLOAD_FIELDS = 16;
 
 export interface RelayRequestParams {
   target: Address;
@@ -20,6 +20,7 @@ export interface RelayRequestParams {
   preconditionMessageTx?: TxHash;
   gasLimit: bigint;
   maxAztecPerGas: bigint;
+  maxPriorityAztecPerGas: bigint;
   relayTip: bigint;
   deadline: bigint;
   latencyTip: bigint;
@@ -41,6 +42,7 @@ export function toRelayRequest(app: AztecAddress, params: RelayRequestParams): R
     hasPrecondition: params.preconditionMessage !== undefined,
     gasLimit: params.gasLimit,
     maxAztecPerGas: params.maxAztecPerGas,
+    maxPriorityAztecPerGas: params.maxPriorityAztecPerGas,
     relayTip: params.relayTip,
     deadline: params.deadline,
     latencyTip: params.latencyTip,
@@ -68,6 +70,7 @@ export function toRequestRelayCall(params: RelayRequestParams) {
         precondition_message_tx: params.preconditionMessageTx?.hash,
         gas_limit: params.gasLimit,
         max_aztec_per_gas: params.maxAztecPerGas,
+        max_priority_aztec_per_gas: params.maxPriorityAztecPerGas,
         relay_tip: params.relayTip,
         deadline: params.deadline,
         latency_tip: params.latencyTip,
@@ -112,6 +115,7 @@ export function decodeRelayRequests(tx: Tx, ledger: AztecAddress, debitSelector:
       const preconditionMessageTx = readOption(reader, TxHash.fromField);
       const gasLimit = reader.readField().toBigInt();
       const maxAztecPerGas = reader.readField().toBigInt();
+      const maxPriorityAztecPerGas = reader.readField().toBigInt();
       const relayTip = reader.readField().toBigInt();
       const deadline = reader.readField().toBigInt();
       const latencyTip = reader.readField().toBigInt();
@@ -132,6 +136,7 @@ export function decodeRelayRequests(tx: Tx, ledger: AztecAddress, debitSelector:
           preconditionMessageTx,
           gasLimit,
           maxAztecPerGas,
+          maxPriorityAztecPerGas,
           relayTip,
           deadline,
           latencyTip,

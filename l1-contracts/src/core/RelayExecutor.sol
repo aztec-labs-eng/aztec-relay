@@ -23,7 +23,7 @@ contract RelayExecutor is IRelayExecutor {
     ROLLUP = _rollup;
   }
 
-  function execute(RelayCall calldata _call) external returns (uint256 gasPayment) {
+  function execute(RelayCall calldata _call) external returns (uint256 gasUsed) {
     RelayRequest calldata request = _call.request;
     require(block.timestamp <= request.deadline, Expired());
     // The executor derives the id itself, so a receipt or `CallExecuted` of an id means that request's call ran.
@@ -46,9 +46,10 @@ contract RelayExecutor is IRelayExecutor {
     }
     uint256 left = gasleft();
     require(ok, CallFailed());
-    uint256 gasUsed = before - left;
-    gasPayment =
-      RelayLib.gasPayment(request, gasUsed, block.basefee, EthPerFeeAssetE12.unwrap(ROLLUP.getEthPerFeeAsset()));
+    gasUsed = before - left;
+    uint256 gasPayment = RelayLib.gasPayment(
+      request, gasUsed, tx.gasprice, block.basefee, EthPerFeeAssetE12.unwrap(ROLLUP.getEthPerFeeAsset())
+    );
     receipts[id] = RelayReceipt(msg.sender, SafeCast.toUint96(gasPayment));
     emit CallExecuted(id, gasUsed);
   }

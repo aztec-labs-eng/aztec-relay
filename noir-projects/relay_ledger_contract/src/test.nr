@@ -15,6 +15,7 @@ unconstrained fn deadline_beyond_a_day() {
         precondition_message_tx: Option::none(),
         gas_limit: 0,
         max_aztec_per_gas: 0,
+        max_priority_aztec_per_gas: 0,
         relay_tip: 0,
         deadline: env.last_block_timestamp() + 2 * 24 * 3600,
         latency_tip: 0,

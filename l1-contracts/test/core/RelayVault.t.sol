@@ -131,8 +131,10 @@ contract RelayVaultTest is Test {
 
   function test_onlyTheFirstRelayerToRunARequestIsPaid() public {
     vm.fee(1 gwei);
+    vm.txGasPrice(1 gwei);
     vm.prank(relayer);
-    uint256 gasPayment = executor.execute(relayCall);
+    executor.execute(relayCall);
+    (, uint96 gasPayment) = executor.receipts(Hash.sha256ToField(abi.encode(relayCall.request)));
     Claim[] memory claims = new Claim[](1);
     claims[0] = Claim(relayCall.request, witness);
 

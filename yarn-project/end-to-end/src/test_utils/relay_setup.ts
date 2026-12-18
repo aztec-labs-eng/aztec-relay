@@ -249,9 +249,13 @@ export class RelaySetup {
     await this.context.aztecNodeService.getAutomineSequencer()!.warpTo(Number(timestamp));
   }
 
-  async aztecPerGas(): Promise<bigint> {
-    const [block, ethPerFeeAsset] = await Promise.all([this.l1.getBlock(), this.ethPerFeeAsset()]);
-    return (block.baseFeePerGas! * 10n ** 12n) / ethPerFeeAsset + 1n;
+  async maxAztecFeesPerGas(): Promise<Pick<RelayRequestParams, 'maxAztecPerGas' | 'maxPriorityAztecPerGas'>> {
+    const [fees, ethPerFeeAsset] = await Promise.all([this.l1.estimateFeesPerGas(), this.ethPerFeeAsset()]);
+    const toAztec = (wei: bigint) => (2n * wei * 10n ** 12n) / ethPerFeeAsset + 1n;
+    return {
+      maxAztecPerGas: toAztec(fees.maxFeePerGas),
+      maxPriorityAztecPerGas: toAztec(fees.maxPriorityFeePerGas),
+    };
   }
 
   ethPerFeeAsset(blockNumber?: bigint): Promise<bigint> {

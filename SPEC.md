@@ -24,7 +24,8 @@ A request names one L1 call and caps what the app pays for it.
 | `argsHash` | The `sha256ToField` hash of the arguments that the app fixes, after the selector. |
 | `hasPrecondition` | Whether the call consumes a [precondition message](#preconditions). |
 | `gasLimit` | The gas limit of the call. |
-| `maxAztecPerGas` | The most AZTEC that the app pays per unit of gas. |
+| `maxAztecPerGas` | The most AZTEC that the app pays per unit of gas, base fee and priority fee together. |
+| `maxPriorityAztecPerGas` | The most AZTEC that the app pays per unit of gas on top of the base fee. |
 | `relayTip` | The AZTEC that the relayer gets on top of the gas payment. |
 | `deadline` | The L1 timestamp after which the call cannot run. Can be at most a day in the future. |
 | `latencyTip` | The AZTEC that the first prover of the request's checkpoint gets. Zero offers none. See [Latency tips](#latency-tips). |
@@ -117,7 +118,9 @@ relayer are likely to be the same entity, and the risk will goes away.
 
 ```
 gasUsed    = min(measuredGas, request.gasLimit)
-gasPayment = min(ceil(gasUsed * baseFee * 1e12 / ethPerFeeAsset), gasUsed * request.maxAztecPerGas)
+gasPayment = min(ceil(gasUsed * gasPrice * 1e12 / ethPerFeeAsset),
+                 ceil(gasUsed * baseFee * 1e12 / ethPerFeeAsset) + gasUsed * request.maxPriorityAztecPerGas,
+                 gasUsed * request.maxAztecPerGas)
 payment    = gasPayment + request.relayTip
 change     = request.gasLimit * request.maxAztecPerGas - gasPayment
 ```
@@ -126,14 +129,16 @@ The relayer gets `payment`, and the app's remainder gets `change`. A [latency ti
 prover of the request's checkpoint if its proof landed by `latencyDeadline`, and to the app's remainder otherwise.
 When the relayer is that prover, the vault adds the tip to `payment`.
 
-`baseFee` is the block's base fee in wei. `ethPerFeeAsset` is the rollup's `getEthPerFeeAsset`: the price of one
-AZTEC in ETH, times 1e12. The executor reads both when the call runs, so execution fixes the payment in AZTEC.
+`gasPrice` is what the relayer's transaction pays per unit of gas, in wei: the block's base fee, `baseFee`, plus
+the transaction's priority fee. So the app pays the priority fee that the relayer pays, up to
+`maxPriorityAztecPerGas`. An app therefore does not overpay when an honest relayer sets a reasonable priority fee
+instead of the app's max. `ethPerFeeAsset` is the rollup's `getEthPerFeeAsset`: the price of one AZTEC in ETH, times
+1e12. The executor reads all three when the call runs, so execution fixes the payment in AZTEC.
 
 `measuredGas` is the gas that the executor measures around its call to the target. It includes the `CALL` opcode's
 own cost, so it can exceed `request.gasLimit`. It covers nothing else, so the relay tip has to cover the rest: the
-call's unused `gasLimit`, the executor's overhead, the claim and the priority fee. A relayer prices a call at its whole
-`gasLimit`, because a target can burn less gas in a simulation than on L1. So an app needs to set tight `gasLimit` if it
-doesn't want to overpay on the relayer tip.
+call's unused `gasLimit`, the executor's overhead and the claim. So an app needs to set tight `gasLimit` if it doesn't
+want to overpay on the relayer tip.
 
 ## Relayer
 
@@ -142,6 +147,10 @@ A relayer rebuilds each request from its tx, and trusts it only if the tx sent i
 It simulates each call first. A call can still pass in simulation and revert on L1: a malicious app can build one
 that does, and another relayer can run the request first. The reverted transaction costs the relayer gas. A relayer
 avoids that by sending through Flashbots Protect endpoint that drops reverting transactions.
+
+A relayer runs a request only while `maxAztecPerGas` covers the max fee per gas of its transaction and
+`maxPriorityAztecPerGas` covers its priority fee. The max fee leaves room for the base fee to rise before the
+transaction lands, so a request whose cap is close to the current gas price waits.
 
 A relayer sends no transaction above 2^24 gas, so that `gasleft()` sees all the gas a call spends (EIP-8037). A
 request whose `gasLimit` does not fit in such a transaction is never relayed.

@@ -12,6 +12,7 @@ export interface RelayRequest {
   hasPrecondition: boolean;
   gasLimit: bigint;
   maxAztecPerGas: bigint;
+  maxPriorityAztecPerGas: bigint;
   relayTip: bigint;
   deadline: bigint;
   latencyTip: bigint;
@@ -54,6 +55,7 @@ export function computeRequestId(request: RelayRequest): Hex {
         { type: 'uint64' },
         { type: 'uint128' },
         { type: 'uint128' },
+        { type: 'uint128' },
         { type: 'uint64' },
         { type: 'uint128' },
         { type: 'uint64' },
@@ -67,6 +69,7 @@ export function computeRequestId(request: RelayRequest): Hex {
         request.hasPrecondition,
         request.gasLimit,
         request.maxAztecPerGas,
+        request.maxPriorityAztecPerGas,
         request.relayTip,
         request.deadline,
         request.latencyTip,
@@ -95,13 +98,29 @@ export function maxCost(request: RelayRequest): bigint {
   return maxGasPayment(request) + request.relayTip + request.latencyTip;
 }
 
-export function gasPayment(request: RelayRequest, gasUsed: bigint, baseFee: bigint, ethPerFeeAsset: bigint): bigint {
+export function gasPayment(
+  request: RelayRequest,
+  gasUsed: bigint,
+  gasPrice: bigint,
+  baseFee: bigint,
+  ethPerFeeAsset: bigint,
+): bigint {
   const used = gasUsed < request.gasLimit ? gasUsed : request.gasLimit;
-  const cost = (used * baseFee * ETH_PER_FEE_ASSET_PRECISION + ethPerFeeAsset - 1n) / ethPerFeeAsset;
+  const min = (a: bigint, b: bigint) => (a < b ? a : b);
+  // What the relayer's transaction pays for the gas: the base fee plus its priority fee.
+  const cost = ethToFeeAsset(used * gasPrice, ethPerFeeAsset);
+  // The most the app pays at this base fee: the base fee plus its max priority fee.
+  const priorityCap = ethToFeeAsset(used * baseFee, ethPerFeeAsset) + used * request.maxPriorityAztecPerGas;
+  // The most the app pays at any base fee.
   const cap = used * request.maxAztecPerGas;
-  return cost < cap ? cost : cap;
+  // The app pays the relayer's cost, up to its two caps.
+  return min(min(cost, priorityCap), cap);
 }
 
 export function feeAssetToEth(amount: bigint, ethPerFeeAsset: bigint): bigint {
   return (amount * ethPerFeeAsset) / ETH_PER_FEE_ASSET_PRECISION;
+}
+
+export function ethToFeeAsset(amount: bigint, ethPerFeeAsset: bigint): bigint {
+  return (amount * ETH_PER_FEE_ASSET_PRECISION + ethPerFeeAsset - 1n) / ethPerFeeAsset;
 }

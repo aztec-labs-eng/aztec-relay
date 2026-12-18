@@ -13,7 +13,7 @@ interface IRelayExecutor {
   error InsufficientGas();
   error CallFailed();
 
-  function execute(RelayCall calldata _call) external returns (uint256 gasPayment);
+  function execute(RelayCall calldata _call) external returns (uint256 gasUsed);
 
   function receipts(bytes32 _requestId) external view returns (address relayer, uint96 gasPayment);
 

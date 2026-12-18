@@ -41,7 +41,7 @@ describe('relay with a prover node', () => {
       const time = await t.l1Time();
       const params = {
         ...exitParams,
-        maxAztecPerGas: 2n * (await t.aztecPerGas()),
+        ...(await t.maxAztecFeesPerGas()),
         deadline: time + 3600n,
         latencyTip: amount,
         latencyDeadline: time + 3600n,

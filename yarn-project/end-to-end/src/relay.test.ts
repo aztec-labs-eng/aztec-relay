@@ -88,7 +88,7 @@ describe('relay', () => {
       encodeFunctionData({ abi: MockSweeperAbi, functionName: 'sweep', args: [toHex(randomBytes(32))] }),
     ),
     gasLimit: SWEEP_GAS_LIMIT,
-    maxAztecPerGas: 2n * (await t.aztecPerGas()),
+    ...(await t.maxAztecFeesPerGas()),
     relayTip: RELAY_TIP,
     deadline: (await t.l1Time()) + 600n,
     latencyTip: 0n,
@@ -200,9 +200,11 @@ describe('relay', () => {
       fromBlock: 0n,
     });
     const { baseFeePerGas } = await t.l1.getBlock({ blockNumber: executed.blockNumber });
+    const { effectiveGasPrice } = await t.l1.getTransactionReceipt({ hash: executed.transactionHash });
     const gasCost = gasPayment(
       sent.request,
       executed.args.gasUsed!,
+      effectiveGasPrice,
       baseFeePerGas!,
       await t.ethPerFeeAsset(executed.blockNumber),
     );
@@ -482,6 +484,17 @@ describe('relay', () => {
       fromBlock: 0n,
     });
     expect(executed).toHaveLength(1);
+  });
+
+  it('does not run a request that pays less than the gas price', async () => {
+    relayer = t.startRelayer();
+    const underpriced = [
+      await t.requestRelay(await sweepParams({ maxAztecPerGas: 0n })),
+      await t.requestRelay(await sweepParams({ maxPriorityAztecPerGas: 0n })),
+    ];
+    const later = await t.requestRelay(await sweepParams());
+    await retryUntil(() => isSwept(later.params), 'later request executed', 60, 0.5);
+    expect(await Promise.all(underpriced.map(({ params }) => isSwept(params)))).toEqual([false, false]);
   });
 
   it('exit', async () => {

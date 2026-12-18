@@ -189,17 +189,19 @@ try {
   console.log('RelayLedger.balance_of(app):', l2Bal.toString());
 
   if (!smoke.request) {
-    const [block, ethPerFeeAsset] = await Promise.all([
+    const [block, fees, ethPerFeeAsset] = await Promise.all([
       l1.getBlock(),
+      l1.estimateFeesPerGas(),
       l1.readContract({ address: rollup, abi: RollupAbi, functionName: 'getEthPerFeeAsset' }),
     ]);
-    const aztecPerGas = (block.baseFeePerGas * 10n ** 12n) / ethPerFeeAsset + 1n;
+    const toAztec = wei => (wei * 10n ** 12n) / ethPerFeeAsset + 1n;
     const sweepId = toHex(randomBytes(32));
     const params = {
       target: smoke.sweeper,
       ...splitCalldata(encodeFunctionData({ abi: MockSweeperAbi, functionName: 'sweep', args: [sweepId] })),
       gasLimit: sweepGasLimit,
-      maxAztecPerGas: 10n * aztecPerGas + 10n ** 12n,
+      maxAztecPerGas: 10n * toAztec(fees.maxFeePerGas) + 10n ** 12n,
+      maxPriorityAztecPerGas: 10n * toAztec(fees.maxPriorityFeePerGas),
       relayTip,
       deadline: block.timestamp + 600n,
       latencyTip: 0n,

@@ -83,6 +83,7 @@ function toRequestRecord({ request, l2TxHash }: StoredRecord): RequestRecord {
       hasPrecondition: request.hasPrecondition,
       gasLimit: BigInt(request.gasLimit),
       maxAztecPerGas: BigInt(request.maxAztecPerGas),
+      maxPriorityAztecPerGas: BigInt(request.maxPriorityAztecPerGas),
       relayTip: BigInt(request.relayTip),
       deadline: BigInt(request.deadline),
       latencyTip: BigInt(request.latencyTip),

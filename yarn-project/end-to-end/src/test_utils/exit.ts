@@ -79,7 +79,7 @@ export async function prepareExit(t: RelaySetup) {
     ...splitCalldata(slice(withdraw, 0, 4 + 3 * 32)),
     preconditionMessage: exitLeaf.toString(),
     gasLimit: EXIT_GAS_LIMIT,
-    maxAztecPerGas: 2n * (await t.aztecPerGas()),
+    ...(await t.maxAztecFeesPerGas()),
     relayTip: RELAY_TIP,
     deadline: (await t.l1Time()) + 600n,
     latencyTip: 0n,

@@ -26,6 +26,9 @@ predicate:
   apiKey: ""
   verificationHash: ""
   chain: ""
+oxide:
+  enclaveUrl: ""
+  withdrawer: ""
 
 logLevel: "info"
 env: {}

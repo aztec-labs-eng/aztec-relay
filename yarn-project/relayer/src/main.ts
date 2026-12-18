@@ -13,6 +13,7 @@ import {
   type Transport,
   createPublicClient,
   defineChain,
+  getAddress,
   serializeTransaction,
 } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
@@ -27,6 +28,7 @@ import { FlashbotsSubmitter, PublicSubmitter, type TransactionAccount } from './
 
 const DEFAULT_FLASHBOTS_BLOCK_RANGE = 5;
 const PREDICATE_SETTINGS = ['PREDICATE_API_KEY', 'PREDICATE_VERIFICATION_HASH', 'PREDICATE_CHAIN'];
+const OXIDE_SETTINGS = ['OXIDE_ENCLAVE_URL', 'OXIDE_WITHDRAWER'];
 
 const log = createLogger('aztec-relay:main');
 
@@ -117,8 +119,19 @@ async function main() {
       }
     : undefined;
 
+  const node = createAztecNodeClient(env('AZTEC_NODE_URL'));
+  const oxide = OXIDE_SETTINGS.some(name => process.env[name])
+    ? (await import('@aztec-relay/oxide')).createOxide({
+        enclaveUrl: env('OXIDE_ENCLAVE_URL'),
+        withdrawer: getAddress(env('OXIDE_WITHDRAWER')),
+        node,
+        l1,
+      })
+    : undefined;
+  log.info(`Oxide withdrawals are ${oxide ? 'on' : 'off'}`);
+
   const relayer = new Relayer({
-    node: createAztecNodeClient(env('AZTEC_NODE_URL')),
+    node,
     l1,
     submitter,
     ledger: AztecAddress.fromStringUnsafe(env('RELAY_LEDGER')),
@@ -126,6 +139,7 @@ async function main() {
     statePath: env('RELAYER_STATE_PATH'),
     prover,
     screener: await createScreener(l1, submitter.address),
+    oxide,
   });
   relayer.start();
   process.once('SIGINT', () => void relayer.stop());

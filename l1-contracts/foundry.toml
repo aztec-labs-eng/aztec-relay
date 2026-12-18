@@ -11,8 +11,12 @@ auto_detect_solc = false
 # Append no metadata hash, so CREATE2 addresses depend on compiled code and compiler settings, not on comments,
 # file paths or remappings.
 bytecode_hash = "none"
+allow_paths = ["../yarn-project/vendor/oxide/l1-contracts"]
 remappings = [
+  "../yarn-project/vendor/oxide/l1-contracts/:@core/=../yarn-project/vendor/oxide/l1-contracts/src/core/",
   "@core/=src/core/",
+  "@oxide/=src/oxide/",
+  "@oxide-l1/=../yarn-project/vendor/oxide/l1-contracts/src/",
   "@aztec/=node_modules/@aztec-foundation/l1-artifacts/l1-contracts/src/",
   "@aztec-blob-lib/=node_modules/@aztec-foundation/l1-artifacts/l1-contracts/src/mock/libraries/",
   "@oz/=node_modules/@aztec-foundation/l1-artifacts/l1-contracts/lib/openzeppelin-contracts/contracts/",

@@ -11,26 +11,28 @@ After `./bootstrap.sh`:
 yarn workspace @aztec-relay/relayer start
 ```
 
-| Variable | Meaning |
-|---|---|
-| `L1_RPC_URL` | The L1 RPC for every read. It cannot be Flashbots Protect. |
-| `RELAYER_PRIVATE_KEY` | The key that sends the relayer's L1 transactions and gets paid. Required unless `WEB3_SIGNER_URL` is set. |
-| `WEB3_SIGNER_URL` | Optional: a Web3Signer instance that signs the relayer's L1 transactions. |
-| `RELAYER_ADDRESS` | With Web3Signer: the signing address, which also gets paid. |
-| `AZTEC_NODE_URL` | The Aztec node to scan for requests. |
-| `RELAY_LEDGER` | The `RelayLedger` address on L2. |
-| `RELAY_VAULT` | The `RelayVault` address on L1. |
-| `RELAYER_STATE_PATH` | Path to a JSON file storing the relayer state. |
-| `FLASHBOTS_BLOCK_RANGE` | Optional, mainnet only: how many blocks Flashbots Protect tries a transaction before it drops it. Default 5. |
-| `PROVER_NODE_ADMIN_URL` | Optional: a prover node's admin RPC. It enables latency tips, see below. |
-| `PROVER_NODE_API_KEY` | Optional: its API key. |
-| `PROVING_COST_PER_CHECKPOINT` | With a prover node: the off-chain cost of proving one checkpoint, in AZTEC wei. |
-| `PROVING_SECONDS` | With a prover node: how long a proof takes to land on L1. |
-| `OFAC_SCREENING` | Optional: `false` turns off the check against OFAC's sanctions list, see below. On by default. |
-| `OFAC_LIST_URL` | Optional: another copy of OFAC's `SDN.XML`. |
-| `PREDICATE_API_KEY` | Optional: a Predicate API key. It turns on the check against a Predicate policy, see below. |
-| `PREDICATE_VERIFICATION_HASH` | With Predicate: the id of the policy. |
-| `PREDICATE_CHAIN` | With Predicate: its name for the L1, `ethereum` or `sepolia`. |
+| Variable                      | Meaning                                                                                                      |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `L1_RPC_URL`                  | The L1 RPC for every read. It cannot be Flashbots Protect.                                                   |
+| `RELAYER_PRIVATE_KEY`         | The key that sends the relayer's L1 transactions and gets paid. Required unless `WEB3_SIGNER_URL` is set.    |
+| `WEB3_SIGNER_URL`             | Optional: a Web3Signer instance that signs the relayer's L1 transactions.                                    |
+| `RELAYER_ADDRESS`             | With Web3Signer: the signing address, which also gets paid.                                                  |
+| `AZTEC_NODE_URL`              | The Aztec node to scan for requests.                                                                         |
+| `RELAY_LEDGER`                | The `RelayLedger` address on L2.                                                                             |
+| `RELAY_VAULT`                 | The `RelayVault` address on L1.                                                                              |
+| `RELAYER_STATE_PATH`          | Path to a JSON file storing the relayer state.                                                               |
+| `FLASHBOTS_BLOCK_RANGE`       | Optional, mainnet only: how many blocks Flashbots Protect tries a transaction before it drops it. Default 5. |
+| `PROVER_NODE_ADMIN_URL`       | Optional: a prover node's admin RPC. It enables latency tips, see below.                                     |
+| `PROVER_NODE_API_KEY`         | Optional: its API key.                                                                                       |
+| `PROVING_COST_PER_CHECKPOINT` | With a prover node: the off-chain cost of proving one checkpoint, in AZTEC wei.                              |
+| `PROVING_SECONDS`             | With a prover node: how long a proof takes to land on L1.                                                    |
+| `OFAC_SCREENING`              | Optional: `false` turns off the check against OFAC's sanctions list, see below. On by default.               |
+| `OFAC_LIST_URL`               | Optional: another copy of OFAC's `SDN.XML`.                                                                  |
+| `PREDICATE_API_KEY`           | Optional: a Predicate API key. It turns on the check against a Predicate policy, see below.                  |
+| `PREDICATE_VERIFICATION_HASH` | With Predicate: the id of the policy.                                                                        |
+| `PREDICATE_CHAIN`             | With Predicate: its name for the L1, `ethereum` or `sepolia`.                                                |
+| `OXIDE_ENCLAVE_URL`           | Optional: an Oxide enclave. It turns on Oxide withdrawals, see below.                                        |
+| `OXIDE_WITHDRAWER`            | With Oxide: the `OxideWithdrawer` address.                                                                   |
 
 On mainnet the relayer sends through Flashbots Protect, which drops a transaction that would revert. On any other
 chain it sends through `L1_RPC_URL` to the public mempool.
@@ -60,6 +62,13 @@ address. Claims, refunds and recipients on other chains are not screened.
 - Predicate: on when `PREDICATE_API_KEY` is set. While Predicate does not answer, requests wait.
 - With either check on, `L1_RPC_URL` must support `eth_simulateV1`. The relayer checks it at startup.
 
+## Oxide withdrawals
+
+With `OXIDE_ENCLAVE_URL` and `OXIDE_WITHDRAWER` set, the relayer runs requests that call `withdraw` on that
+`OxideWithdrawer`. After the proof, it gets the withdrawal's finalization signature from the enclave and adds it to the
+call. The `TeeRegistry` of the request's portal must have the enclave registered. While the enclave does not answer,
+these requests wait and the others run. Setting only one of the two is an error.
+
 ## Latency tips
 
 A relay request can carry a latency tip, which the vault pays to the first prover of its checkpoint if the proof lands by
@@ -77,4 +86,3 @@ Set on the prover node:
   sent straight to the Rollup earns a tip only if a later proof of its epoch goes through the `TIMESTAMPER` by the
   tip's deadline, before the request's claim or refund.
 - `PROVER_NODE_DISABLE_FULL_EPOCH_PROVING`, optional: the node proves only what the relayer asks for.
-

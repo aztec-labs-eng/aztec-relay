@@ -17,6 +17,12 @@ A request is hashed in Noir (`noir-projects/relay_ledger_contract/src/relay.nr`)
 (`l1-contracts/src/core/RelayLib.sol`) and rebuilt in TypeScript (`yarn-project/relay-lib/src/request.ts`). A
 change to its encoding changes all three in the same change.
 
+## Oxide
+
+All Oxide code is in `l1-contracts/src/oxide`, `yarn-project/oxide` and the `oxide` e2e suite. Outside them, only
+docs, the build, deploy and test wiring, and the relayer's `oxide` config mention Oxide, and only the relayer's
+`main.ts` imports `@aztec-relay/oxide`. Keep it this way, so that it can be removed in one revert.
+
 ## Development commands
 
 Use the narrowest command that covers the changed layer. Run full `./bootstrap.sh` only when cross-layer generated
@@ -24,6 +30,9 @@ outputs are required.
 
 - ci3: a submodule at `ci3/`, which the root `bootstrap.sh` sources. `./bootstrap.sh init` brings it to its pinned
   commit.
+- Oxide: a submodule at `yarn-project/vendor/oxide`, at the commit that zk.money pins. Its packages are Yarn
+  workspaces here. `yarn-project/oxide/scripts/build-vendor.sh` builds them, as part of the TypeScript build. Do not
+  run `yarn` inside the submodule.
 - All dependencies: `./bootstrap.sh deps`.
 - L1 build: `./l1-contracts/bootstrap.sh build`.
 - L1 tests: `./l1-contracts/bootstrap.sh test`.
@@ -54,7 +63,8 @@ binaries, such as `aztec-nargo` and `aztec-forge`. Install with `aztec-up instal
 
 The same version appears in four places, and they move together: `aztec-toolchain.sh`, the `aztec-version` default
 of `.github/actions/setup-aztec-toolchain`, the `aztec` git tag in `noir-projects/*/Nargo.toml`, and the
-`@aztec-labs/*` and `@aztec-foundation/*` versions in `l1-contracts/package.json` and `yarn-project/`.
+`@aztec-labs/*` and `@aztec-foundation/*` versions in `l1-contracts/package.json` and `yarn-project/`. The Oxide
+submodule must be at a commit that uses the same version.
 
 ## Simplicity
 

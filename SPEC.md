@@ -89,6 +89,13 @@ the call's last four arguments, `(uint256 epoch, uint256 numCheckpointsInEpoch, 
 so the arguments before them must be static. Any other call runs once the request is in a proposed block. No
 contract checks when a call runs.
 
+### Oxide withdrawals
+
+An Oxide withdrawal needs a signature from Oxide's enclave. Such a request targets
+`OxideWithdrawer`. The relayer gets the signature from the enclave and appends it to `path`, which the executor does
+not check. `OxideWithdrawer` reads the witness from its own calldata, so its arguments can be dynamic, and calls the
+Oxide portal named in them.
+
 ## Latency tips
 
 A call with a precondition message waits for the proof of its epoch. An app that wants the proof sooner sets

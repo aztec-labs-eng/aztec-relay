@@ -17,6 +17,8 @@ import { getContractInstanceFromInstantiationParams } from '@aztec-labs/stdlib/c
 import { EmbeddedWallet } from '@aztec-labs/wallets/embedded';
 
 import {
+  OxideWithdrawerAbi,
+  OxideWithdrawerBytecode,
   ProofTimestamperAbi,
   ProofTimestamperBytecode,
   RelayExecutorAbi,
@@ -115,6 +117,12 @@ if (phase === 'l1' || phase === 'all') {
     state.rollup = rollup;
     saveState(state);
     console.log('RelayVault:', state.vault);
+  }
+  if (!state.oxideWithdrawer) {
+    console.log('Deploying OxideWithdrawer...');
+    state.oxideWithdrawer = await deployL1(OxideWithdrawerAbi, OxideWithdrawerBytecode, []);
+    saveState(state);
+    console.log('OxideWithdrawer:', state.oxideWithdrawer);
   }
 }
 
@@ -221,6 +229,7 @@ if (phase === 'l2' || phase === 'all') {
       executor: state.executor,
       timestamper: state.timestamper,
       vault: state.vault,
+      oxideWithdrawer: state.oxideWithdrawer,
       ledger: state.ledgerAddress,
     });
   } finally {

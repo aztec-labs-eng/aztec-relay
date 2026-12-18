@@ -67,6 +67,14 @@ export interface RelayerConfig {
   statePath: string;
   prover?: ProverConfig;
   screener?: Screener;
+  oxide?: {
+    isWithdrawal(params: RelayRequestParams): boolean;
+    addFinalizationSignature(
+      params: RelayRequestParams,
+      messageTx: TxHash,
+      witness: OutboxWitness,
+    ): Promise<OutboxWitness>;
+  };
   pollIntervalMs?: number;
 }
 
@@ -479,7 +487,7 @@ export class Relayer {
   }
 
   async #executeOne(tracked: TrackedRequest, quote: Quote): Promise<boolean> {
-    const { node, l1, submitter, vault } = this.config;
+    const { node, l1, submitter, vault, oxide } = this.config;
     const { executor } = await this.#context();
     const { id, request, params } = tracked;
 
@@ -487,14 +495,20 @@ export class Relayer {
     if (params.preconditionMessage !== undefined) {
       // The call consumes a precondition message, so it waits for the proof of the tx that sent the message.
       // Without a `preconditionMessageTx`, that is the request's own tx.
-      const witness = await node.getL2ToL1MembershipWitness(
-        params.preconditionMessageTx ?? tracked.txHash,
-        Fr.fromHexString(params.preconditionMessage),
-      );
+      const messageTx = params.preconditionMessageTx ?? tracked.txHash;
+      const witness = await node.getL2ToL1MembershipWitness(messageTx, Fr.fromHexString(params.preconditionMessage));
       if (!witness) {
         return false;
       }
       preconditionWitness = toOutboxWitness(witness);
+      if (oxide?.isWithdrawal(params)) {
+        try {
+          preconditionWitness = await oxide.addFinalizationSignature(params, messageTx, preconditionWitness);
+        } catch (err) {
+          this.log.warn(`The Oxide finalization signature of relay request ${id} cannot be added now: ${String(err)}`);
+          return false;
+        }
+      }
     }
     // The simulation runs at the gas cap. A node's default is above it, and there the executor would measure less
     // than it does in the tx.

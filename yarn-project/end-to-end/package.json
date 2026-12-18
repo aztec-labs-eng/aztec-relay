@@ -18,8 +18,13 @@
     "@aztec-labs/stdlib": "6.0.0",
     "@aztec-relay/l1-contracts": "workspace:^",
     "@aztec-relay/noir-contracts.js": "workspace:^",
+    "@aztec-relay/oxide": "workspace:^",
     "@aztec-relay/relay-lib": "workspace:^",
     "@aztec-relay/relayer": "workspace:^",
+    "@oxide/end-to-end": "workspace:^",
+    "@oxide/l1-contracts": "workspace:^",
+    "@oxide/oxide-lib": "workspace:^",
+    "@oxide/tee-enclave": "workspace:^",
     "viem": "2.57.1"
   },
   "devDependencies": {

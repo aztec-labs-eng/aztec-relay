@@ -12,6 +12,7 @@ deps() {
 }
 
 ensure_deps() {
+  "$ROOT/bootstrap.sh" init
   [ -f node_modules/@aztec-foundation/l1-artifacts/package.json ] || deps
 }
 

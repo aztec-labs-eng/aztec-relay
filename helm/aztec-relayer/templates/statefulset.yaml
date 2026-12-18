@@ -94,6 +94,12 @@ spec:
             - name: PREDICATE_CHAIN
               value: {{ .Values.predicate.chain | quote }}
             {{- end }}
+            {{- if or .Values.oxide.enclaveUrl .Values.oxide.withdrawer }}
+            - name: OXIDE_ENCLAVE_URL
+              value: {{ .Values.oxide.enclaveUrl | quote }}
+            - name: OXIDE_WITHDRAWER
+              value: {{ .Values.oxide.withdrawer | quote }}
+            {{- end }}
             {{- range $key, $value := .Values.env }}
             - name: {{ $key }}
               value: {{ $value | quote }}

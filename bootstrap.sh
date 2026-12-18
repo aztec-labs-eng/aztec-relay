@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 repo=$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)
-if [ "$(git -C "$repo" submodule status ci3 | cut -c1)" != " " ]; then
-  git -C "$repo" submodule update --init --depth 1 --quiet ci3 >&2 || exit 1
-fi
+for submodule in ci3 yarn-project/vendor/oxide; do
+  if [ "$(git -C "$repo" submodule status "$submodule" | cut -c1)" != " " ]; then
+    git -C "$repo" submodule update --init --depth 1 --quiet "$submodule" >&2 || exit 1
+  fi
+done
 [ "${1:-}" = "init" ] && exit 0
 
 source "$repo/ci3/source_bootstrap"

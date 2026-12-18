@@ -20,6 +20,7 @@ const TARGETS = {
   RelayExecutor: 'RelayExecutor.sol/RelayExecutor.json',
   ProofTimestamper: 'ProofTimestamper.sol/ProofTimestamper.json',
   MockSweeper: 'MockSweeper.sol/MockSweeper.json',
+  OxideWithdrawer: 'OxideWithdrawer.sol/OxideWithdrawer.json',
 };
 
 rmSync(OUT_DIR, { recursive: true, force: true });

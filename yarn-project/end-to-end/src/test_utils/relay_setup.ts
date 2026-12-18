@@ -46,7 +46,14 @@ import {
   toRelayRequest,
   toRequestRelayCall,
 } from '@aztec-relay/relay-lib';
-import { type ProverConfig, PublicSubmitter, Relayer, type Screener, type Submitter } from '@aztec-relay/relayer';
+import {
+  type ProverConfig,
+  PublicSubmitter,
+  Relayer,
+  type RelayerConfig,
+  type Screener,
+  type Submitter,
+} from '@aztec-relay/relayer';
 
 import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -112,14 +119,19 @@ export class RelaySetup {
     private readonly l1PollingIntervalMs: number | undefined,
   ) {}
 
-  static async create({ prover = false }: { prover?: boolean } = {}): Promise<RelaySetup> {
-    const context = await setup(1, {
-      ...(prover
-        ? { ...PIPELINING_SETUP_OPTS, aztecSlotDuration: 16, blockDurationMs: 2500, aztecProofSubmissionEpochs: 16 }
-        : AUTOMINE_E2E_OPTS),
-      anvilPort: 0,
-      priorityFeeBumpPercentage: 0,
-    });
+  static async create({
+    prover = false,
+    context: existing,
+  }: { prover?: boolean; context?: EndToEndContext } = {}): Promise<RelaySetup> {
+    const context =
+      existing ??
+      (await setup(1, {
+        ...(prover
+          ? { ...PIPELINING_SETUP_OPTS, aztecSlotDuration: 16, blockDurationMs: 2500, aztecProofSubmissionEpochs: 16 }
+          : AUTOMINE_E2E_OPTS),
+        anvilPort: 0,
+        priorityFeeBumpPercentage: 0,
+      }));
     const { l1Client: setupClient, l1ContractAddresses } = context.deployL1ContractsValues;
     const account = (index: number) => privateKeyToAccount(`0x${getPrivateKeyFromIndex(index)!.toString('hex')}`);
     const l1PollingIntervalMs = prover ? undefined : L1_POLLING_INTERVAL_MS;
@@ -212,7 +224,14 @@ export class RelaySetup {
     statePath = this.newStatePath(),
     prover,
     screener,
-  }: { submitter?: Submitter; statePath?: string; prover?: ProverConfig; screener?: Screener } = {}): Relayer {
+    oxide,
+  }: {
+    submitter?: Submitter;
+    statePath?: string;
+    prover?: ProverConfig;
+    screener?: Screener;
+    oxide?: RelayerConfig['oxide'];
+  } = {}): Relayer {
     const relayer = new Relayer({
       node: this.context.aztecNode,
       l1: this.relayerL1,
@@ -222,6 +241,7 @@ export class RelaySetup {
       statePath,
       prover,
       screener,
+      oxide,
       pollIntervalMs: 500,
     });
     relayer.start();

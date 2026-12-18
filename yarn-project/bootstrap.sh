@@ -23,6 +23,8 @@ function build {
     echo "Unknown build flag: $1" >&2
     return 1
   fi
+  echo "→ Building the vendored Oxide packages"
+  ./oxide/scripts/build-vendor.sh
   # @aztec-relay/l1-contracts has gitignored ABI files (src/abis/*.ts) generated from dist/l1_contracts/artifacts.
   # Generate them before tsc walks the workspaces so they exist on a fresh checkout.
   echo "→ Generating @aztec-relay/l1-contracts ABI bindings"
@@ -79,7 +81,7 @@ function lint {
     while IFS= read -r line; do
       local location name
       location=$(echo "$line" | sed -n 's/.*"location":"\([^"]*\)".*/\1/p')
-      name=$(echo "$line" | sed -n 's/.*"name":"\(@[^"]*\)".*/\1/p')
+      name=$(echo "$line" | sed -n 's/.*"name":"\(@aztec-relay\/[^"]*\)".*/\1/p')
       [ -n "$name" ] && package_dirs+=("$location")
     done < <(yarn workspaces list --json)
   fi
@@ -116,7 +118,7 @@ function test_cmd {
     local loc name
     loc=$(echo "$line" | sed -n 's/.*"location":"\([^"]*\)".*/\1/p')
     name=$(echo "$line" | sed -n 's/.*"name":"\([^"]*\)".*/\1/p')
-    case "$name" in @*/*) ;; *) continue ;; esac
+    case "$name" in @aztec-relay/*) ;; *) continue ;; esac
     [ "$name" = "@aztec-relay/end-to-end" ] && continue
     node -e "process.exit(require('./$loc/package.json').scripts?.test?0:1)" || continue
     echo "==> test $name"

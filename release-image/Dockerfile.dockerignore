@@ -8,3 +8,9 @@
 !/yarn-project/l1-contracts/dest/
 !/yarn-project/noir-contracts.js/dest/
 !/yarn-project/noir-contracts.js/artifacts/
+!/yarn-project/oxide/dest/
+!/yarn-project/vendor/oxide/yarn-project/*/package.json
+!/yarn-project/vendor/oxide/yarn-project/oxide-client/dest/
+!/yarn-project/vendor/oxide/yarn-project/oxide-lib/dest/
+!/yarn-project/vendor/oxide/yarn-project/oxide-lib-tee/dest/
+!/yarn-project/vendor/oxide/yarn-project/l1-contracts/dest/

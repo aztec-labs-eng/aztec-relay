@@ -22,6 +22,7 @@ A request names one L1 call and caps what the app pays for it.
 | `target` | The L1 contract to call. |
 | `selector` | The function of `target` to call. An app that allows only some L1 functions checks `target` and `selector`. |
 | `argsHash` | The `sha256ToField` hash of the arguments that the app fixes, after the selector. |
+| `argsLen` | The length of those arguments in bytes. It prices their calldata. |
 | `hasPrecondition` | Whether the call consumes a [precondition message](#preconditions). |
 | `gasLimit` | The gas limit of the call. |
 | `maxAztecPerGas` | The most AZTEC that the app pays per unit of gas, base fee and priority fee together. |
@@ -33,7 +34,7 @@ A request names one L1 call and caps what the app pays for it.
 | `salt` | Tells apart two requests that are otherwise equal. |
 
 The request id is `sha256ToField(abi.encode(request))`, with the fields in this order. The ledger nullifies the id,
-so it rejects a request that repeats. A request costs at most `gasLimit * maxAztecPerGas + relayTip + latencyTip`.
+so it rejects a request that repeats.
 
 ## Terminology
 
@@ -61,10 +62,10 @@ is not in the figure. The dashed edge is the payment to the relayer.
    ledger's public call never reads. They never reach blobs, so they cost no DA gas. A relayer fetches them from a
    node before the tx is finalized. The ledger does not check `argsHash` against the arguments. The relayer does,
    and skips a request that does not match.
-3. **Execute.** A relayer calls `execute` on the executor with one request. The executor checks the deadline and
-   `argsHash`, calls `selector` on the target with the arguments and `gasLimit`, and measures the gas that the call
-   used. A failed call reverts, so it is never paid. The executor records the [receipt](#receipts) under the request
-   id, and rejects a request that already has one.
+3. **Execute.** A relayer calls `execute` on the executor with one request. The executor checks the deadline,
+   `argsLen` and `argsHash`, calls `selector` on the target with the arguments and `gasLimit`, and measures the gas
+   that the call used. A failed call reverts, so it is never paid. The executor records the [receipt](#receipts) under
+   the request id, and rejects a request that already has one.
 4. **Claim.** A proof puts the request message in the Outbox. The relayer then calls `claim` on the vault with a
    batch of requests. For each, the vault consumes the message and checks that the request's receipt names the caller.
    It pays the relayer in one transfer. It adds each app's change to the app's remainder, a balance that the vault
@@ -123,29 +124,25 @@ relayer are likely to be the same entity, and the risk will goes away.
 
 ## Payment
 
-```
-gasUsed    = min(measuredGas, request.gasLimit)
-gasPayment = min(ceil(gasUsed * gasPrice * 1e12 / ethPerFeeAsset),
-                 ceil(gasUsed * baseFee * 1e12 / ethPerFeeAsset) + gasUsed * request.maxPriorityAztecPerGas,
-                 gasUsed * request.maxAztecPerGas)
-payment    = gasPayment + request.relayTip
-change     = request.gasLimit * request.maxAztecPerGas - gasPayment
-```
+The executor prices the gas in AZTEC when the call runs, and records it in the receipt. It covers the relayer's
+whole `execute` transaction:
 
-The relayer gets `payment`, and the app's remainder gets `change`. A [latency tip](#latency-tips) goes to the first
-prover of the request's checkpoint if its proof landed by `latencyDeadline`, and to the app's remainder otherwise.
-When the relayer is that prover, the vault adds the tip to `payment`.
+- the gas that the call used, up to `gasLimit`,
+- a fixed overhead for the transaction and the executor,
+- the arguments' calldata, priced from `argsLen`,
+- the precondition witness, if any.
 
-`gasPrice` is what the relayer's transaction pays per unit of gas, in wei: the block's base fee, `baseFee`, plus
-the transaction's priority fee. So the app pays the priority fee that the relayer pays, up to
-`maxPriorityAztecPerGas`. An app therefore does not overpay when an honest relayer sets a reasonable priority fee
-instead of the app's max. `ethPerFeeAsset` is the rollup's `getEthPerFeeAsset`: the price of one AZTEC in ETH, times
-1e12. The executor reads all three when the call runs, so execution fixes the payment in AZTEC.
+Per unit of gas, the app pays the base fee plus the priority fee that the relayer paid, up to
+`maxPriorityAztecPerGas` and `maxAztecPerGas`, at the rollup's ETH price of AZTEC.
 
-`measuredGas` is the gas that the executor measures around its call to the target. It includes the `CALL` opcode's
-own cost, so it can exceed `request.gasLimit`. It covers nothing else, so the relay tip has to cover the rest: the
-call's unused `gasLimit`, the executor's overhead and the claim. So an app needs to set tight `gasLimit` if it doesn't
-want to overpay on the relayer tip.
+The relayer gets the gas payment plus `relayTip`, which pays for its claim and an extra profit for the relayer.
+The latency tip goes to the prover that earned it. The rest of what the ledger debited goes to the app's remainder.
+
+### Estimating the relay tip
+
+A wallet prices the claim at 120,000 gas, plus 100,000 with a latency tip, at the 10th percentile of the last day's L1
+base fees, which `claimBaseFee` in `@aztec-relay/relay-lib` reads. It adds a margin for price moves and the relayer's
+profit.
 
 ## Relayer
 
@@ -157,7 +154,8 @@ avoids that by sending through Flashbots Protect endpoint that drops reverting t
 
 A relayer runs a request only while `maxAztecPerGas` covers the max fee per gas of its transaction and
 `maxPriorityAztecPerGas` covers its priority fee. The max fee leaves room for the base fee to rise before the
-transaction lands, so a request whose cap is close to the current gas price waits.
+transaction lands, so a request whose cap is close to the current gas price waits. It also requires `relayTip` to
+cover its claim and the minimum profit that its operator sets.
 
 A relayer sends no transaction above 2^24 gas, so that `gasleft()` sees all the gas a call spends (EIP-8037). A
 request whose `gasLimit` does not fit in such a transaction is never relayed.

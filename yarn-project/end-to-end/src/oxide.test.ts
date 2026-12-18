@@ -6,7 +6,7 @@ import { sleep } from '@aztec-labs/foundation/sleep';
 
 import { MockSweeperAbi, OxideWithdrawerAbi, OxideWithdrawerBytecode } from '@aztec-relay/l1-contracts';
 import { OXIDE_WITHDRAW_SELECTOR, createOxide, encodeWithdrawArgs } from '@aztec-relay/oxide';
-import { type RelayRequestParams, splitCalldata } from '@aztec-relay/relay-lib';
+import { type RelayRequest, type RelayRequestParams, splitCalldata, toRelayRequest } from '@aztec-relay/relay-lib';
 import { OfacList, type Relayer, Screener } from '@aztec-relay/relayer';
 
 import type { Portal } from '@oxide/end-to-end/dest/src/test_utils/portal/portal.js';
@@ -95,6 +95,7 @@ describe('oxide', () => {
     await installSelfExecutor(t.context.cheatCodes.eth, recipient);
     const { executor, userPayload, relayerPayload } = selfExecutorCall(recipient);
     const params = await requestParams();
+    let request: RelayRequest | undefined;
     const { receipt } = await portal
       .prebuiltOps({
         kind: 'withdraw',
@@ -103,8 +104,8 @@ describe('oxide', () => {
         userPayload,
         amount: WITHDRAWAL,
         proverTip: 0n,
-        buildFinalizationRequestCall: finalizationData =>
-          t.requestRelayCall({
+        buildFinalizationRequestCall: finalizationData => {
+          const relayParams = {
             ...params,
             target: withdrawer,
             selector: OXIDE_WITHDRAW_SELECTOR,
@@ -113,19 +114,23 @@ describe('oxide', () => {
               portal.portalDomain,
               toOutboxWithdrawal(finalizationData),
             ).toString(),
-          }),
+          };
+          request = toRelayRequest(t.app, relayParams);
+          return t.requestRelayCall(relayParams);
+        },
       })
       .submit(t.app);
     await t.prove(receipt);
-    return () => portal.getPublicTokenBalance(recipient);
+    return { balance: () => portal.getPublicTokenBalance(recipient), request: request! };
   };
 
   it('pays out a withdrawal that takes one L2 tx', async () => {
     relayer = startRelayer();
     const relayerBalance = await t.aztecBalance(t.relayerAddress);
-    const balance = await withdraw();
+    const { balance, request } = await withdraw();
 
     await retryUntil(async () => (await balance()) === WITHDRAWAL, 'withdrawal paid out', 60, 0.5);
+    await t.expectPaidGasToCoverTransaction(request);
     await retryUntil(
       async () => (await t.aztecBalance(t.relayerAddress)) > relayerBalance + RELAY_TIP,
       'paid',
@@ -142,8 +147,8 @@ describe('oxide', () => {
     </id></idList></sdnEntry></sdnList>`;
     const ofac = await OfacList.start(`data:text/xml,${encodeURIComponent(sdnList)}`);
     relayer = startRelayer(await Screener.create(t.relayerL1, t.relayerAddress, { ofac }));
-    const listedBalance = await withdraw(listed);
-    const otherBalance = await withdraw();
+    const { balance: listedBalance } = await withdraw(listed);
+    const { balance: otherBalance } = await withdraw();
 
     await retryUntil(async () => (await otherBalance()) === WITHDRAWAL, 'other withdrawal paid out', 60, 0.5);
     await sleep(3000);
@@ -153,7 +158,7 @@ describe('oxide', () => {
   it('runs other requests while the enclave is down', async () => {
     enclave.down = true;
     relayer = startRelayer();
-    const balance = await withdraw();
+    const { balance } = await withdraw();
     const sweep: RelayRequestParams = {
       ...(await requestParams()),
       target: t.sweeper,

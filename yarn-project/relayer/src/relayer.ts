@@ -75,6 +75,7 @@ export interface RelayerConfig {
       witness: OutboxWitness,
     ): Promise<OutboxWitness>;
   };
+  minRelayProfit?: bigint;
   pollIntervalMs?: number;
 }
 
@@ -129,10 +130,6 @@ const GAS_LIMIT_BUFFER_PERCENT = 120n;
 // The most gas that a tx of the relayer gets: the cap of EIP-7825. With EIP-8037, a tx with more pays for new state
 // out of gas that `gasleft()` does not count, and the executor measures less than the call cost.
 const MAX_TX_GAS = 2n ** 24n;
-// The relayer's ETH in a simulation. Geth and Anvil simulate only for a sender that can pay the gas cap times
-// `maxFeePerGas`, far more than most relays cost. The gas estimate still checks the real balance, so a lack of ETH
-// shows before submission. Setting `maxUint256` instead would overflow when the call pays ETH back to the sender.
-const SIMULATED_SENDER_BALANCE = 2n ** 128n;
 // A later `claim` of one request costs up to about 120k gas alone, and less in a batch. Only the first claim of an app
 // or of a relayer costs more.
 const CLAIM_GAS_ALLOWANCE = 120_000n;
@@ -145,7 +142,6 @@ const CLAIM_BASE_FEE_REFRESH_MS = 5 * 60 * 1000;
 const PROOF_GAS = 1_500_000n;
 const PROOF_GAS_PER_CHECKPOINT = 37_000n;
 const PROVER_NODE_SYNC_MS = 1000;
-const TX_BASE_GAS = 21_000n;
 const L1_BLOCKS_PER_DAY = 7_200n;
 const RETRY_BACKOFF_MS = 1000;
 const MAX_RETRY_BACKOFF_MS = 15 * 60 * 1000;
@@ -427,11 +423,10 @@ export class Relayer {
     if (this.pending.size === 0) {
       return;
     }
-    const { l1, prover } = this.config;
+    const { l1 } = this.config;
     const { executor } = await this.#context();
     const [{ number, timestamp }, quote] = await Promise.all([l1.getBlock(), this.#quote()]);
     const fromBlock = number > L1_BLOCKS_PER_DAY ? number - L1_BLOCKS_PER_DAY : 0n;
-    const txBaseCost = gasCost(TX_BASE_GAS, quote.baseFee, quote);
     const now = Date.now();
     for (const tracked of [...this.pending.values()].sort((a, b) => a.failedTxs - b.failedTxs)) {
       const { id, request } = tracked;
@@ -443,9 +438,7 @@ export class Relayer {
       if (now < tracked.dueAt) {
         continue;
       }
-      const tips = request.relayTip + (prover ? request.latencyTip : 0n);
       if (
-        !this.#covers(`The tips of relay request ${id}`, tips, txBaseCost, quote) ||
         !this.#covers(`A unit of gas of relay request ${id}`, request.maxAztecPerGas, quote.fees.maxFeePerGas, quote) ||
         !this.#covers(
           `The priority fee per gas of relay request ${id}`,
@@ -487,7 +480,7 @@ export class Relayer {
   }
 
   async #executeOne(tracked: TrackedRequest, quote: Quote): Promise<boolean> {
-    const { node, l1, submitter, vault, oxide } = this.config;
+    const { node, l1, submitter, vault, oxide, minRelayProfit = 0n } = this.config;
     const { executor } = await this.#context();
     const { id, request, params } = tracked;
 
@@ -510,19 +503,14 @@ export class Relayer {
         }
       }
     }
-    // The simulation runs at the gas cap. A node's default is above it, and there the executor would measure less
-    // than it does in the tx.
-    const sender = { account: submitter.address, gas: MAX_TX_GAS, ...quote.fees };
-    const stateOverride = [{ address: submitter.address, balance: SIMULATED_SENDER_BALANCE }];
-
     const call = {
       address: executor,
       abi: RelayExecutorAbi,
       functionName: 'execute',
       args: [toRelayCall(request, params.args, preconditionWitness)],
     } as const;
-    const { result: simulatedGasUsed } = await l1.simulateContract({ ...call, ...sender, stateOverride });
-    const gas = await l1.estimateContractGas({ ...call, ...sender });
+    // The estimate runs at the gas cap of the relayer's transactions. A node's default is above it.
+    const gas = await l1.estimateContractGas({ ...call, account: submitter.address, gas: MAX_TX_GAS, ...quote.fees });
     const requestWitness =
       request.latencyTip > 0n ? await node.getL2ToL1MembershipWitness(tracked.txHash, tracked.leaf) : undefined;
     const earned =
@@ -538,9 +526,8 @@ export class Relayer {
       );
     // The relayer pays for its later claim, which also settles a latency tip. If it earned the tip, the tip pays.
     const claimGas = earned ? 0n : CLAIM_GAS_ALLOWANCE + (request.latencyTip > 0n ? LATENCY_TIP_GAS_ALLOWANCE : 0n);
-    const cost =
-      gasCost(gas - simulatedGasUsed, quote.baseFee, quote) + gasCost(claimGas, await this.#claimBaseFee(), quote);
-    if (!this.#covers(`The relay tip of relay request ${id}`, request.relayTip, cost, quote)) {
+    const claimCost = gasCost(claimGas, await this.#claimBaseFee(), quote);
+    if (!this.#covers(`The relay tip of relay request ${id}`, request.relayTip, claimCost + minRelayProfit, quote)) {
       return false;
     }
     const tx = { to: executor, data: encodeFunctionData(call), gas: withBuffer(gas), ...quote.fees };

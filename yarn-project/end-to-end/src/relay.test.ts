@@ -10,6 +10,7 @@ import {
   RELAY_ARGS_SIZES,
   type RelayRequestParams,
   computeRequestId,
+  feeAssetToEth,
   gasPayment,
   lastDeadline,
   maxCost,
@@ -34,7 +35,6 @@ import {
   encodeFunctionData,
   erc20Abi,
   keccak256,
-  numberToHex,
   parseEventLogs,
   parseGwei,
   parseTransaction,
@@ -203,7 +203,7 @@ describe('relay', () => {
     const { effectiveGasPrice } = await t.l1.getTransactionReceipt({ hash: executed.transactionHash });
     const gasCost = gasPayment(
       sent.request,
-      executed.args.gasUsed!,
+      executed.args.callGas!,
       effectiveGasPrice,
       baseFeePerGas!,
       await t.ethPerFeeAsset(executed.blockNumber),
@@ -217,7 +217,7 @@ describe('relay', () => {
   it('claims when L1 gas is cheap, or only the closing request an hour before its refund opens', async () => {
     const { baseFeePerGas } = await t.l1.getBlock();
     const depositFor = (params: RelayRequestParams[]) =>
-      t.deposit(params.reduce((sum, p) => sum + p.gasLimit * p.maxAztecPerGas + p.relayTip, 0n));
+      t.deposit(params.reduce((sum, p) => sum + maxCost(toRelayRequest(t.app, p)), 0n));
     const runAndHold = async (params: RelayRequestParams[]) => {
       const sent: SentRequest[] = [];
       for (const p of params) {
@@ -269,20 +269,13 @@ describe('relay', () => {
     relayer = t.startRelayer();
 
     // Each request fills one size of arguments: those of a `sweep` and random bytes after them, which the sweeper
-    // ignores. The relay tip also pays for the calldata in the relayer's transaction: twice what a direct call with that
-    // calldata costs.
-    const aztecPerGas = ((await t.l1.estimateFeesPerGas()).maxFeePerGas * 10n ** 12n) / (await t.ethPerFeeAsset());
+    // ignores.
     const requests: RelayRequestParams[] = [];
     for (const size of RELAY_ARGS_SIZES) {
       const params = await sweepParams({ deadline: (await t.l1Time()) + 3600n });
-      const args = concat([params.args, toHex(randomBytes(size * 31 - 32))]);
-      const calldata = concat([numberToHex(params.selector, { size: 4 }), args]);
-      const calldataGas = await t.l1.estimateGas({ to: t.sweeper, data: calldata });
-      requests.push({ ...params, args, relayTip: RELAY_TIP + 2n * calldataGas * aztecPerGas });
+      requests.push({ ...params, args: concat([params.args, toHex(randomBytes(size * 31 - 32))]) });
     }
-    await t.deposit(
-      requests.reduce((sum, params) => sum + params.gasLimit * params.maxAztecPerGas + params.relayTip, 0n),
-    );
+    await t.deposit(requests.reduce((sum, params) => sum + maxCost(toRelayRequest(t.app, params)), 0n));
 
     const sent: SentRequest[] = [];
     for (const params of requests) {
@@ -297,9 +290,12 @@ describe('relay', () => {
       args: { requestId: sent.map(({ id }) => id) },
       fromBlock: 0n,
     });
-    const measuredGas = executed.map(({ args }) => args.gasUsed!).sort((a, b) => (a < b ? -1 : 1));
+    const measuredGas = executed.map(({ args }) => args.callGas!).sort((a, b) => (a < b ? -1 : 1));
     expect(measuredGas).toHaveLength(sent.length);
     expect(measuredGas.at(-1)! - measuredGas[0]).toBeLessThan(1_000n);
+    for (const { request } of sent) {
+      await t.expectPaidGasToCoverTransaction(request);
+    }
 
     // The executor runs only the arguments of the request's hash, and a claim pays only for the request's id, so the
     // ledger and L1 hashed the same bytes.
@@ -497,6 +493,20 @@ describe('relay', () => {
     expect(await Promise.all(underpriced.map(({ params }) => isSwept(params)))).toEqual([false, false]);
   });
 
+  it('does not run a request whose tip leaves less than the minimum profit', async () => {
+    const params = [await sweepParams({ relayTip: RELAY_TIP / 2n }), await sweepParams({ relayTip: 2n * RELAY_TIP })];
+    await t.deposit(params.reduce((sum, p) => sum + maxCost(toRelayRequest(t.app, p)), 0n));
+    relayer = t.startRelayer({ minRelayProfit: feeAssetToEth(RELAY_TIP, await t.ethPerFeeAsset()) });
+    const short = await t.requestRelay(params[0]);
+    const paying = await t.requestRelay(params[1]);
+    await retryUntil(() => isSwept(paying.params), 'paying request executed', 60, 0.5);
+    expect(await isSwept(short.params)).toEqual(false);
+
+    await relayer.stop();
+    relayer = t.startRelayer();
+    await retryUntil(() => isSwept(short.params), 'short request executed', 60, 0.5);
+  });
+
   it('exit', async () => {
     const { exit, authwit, params, recipientBalance } = await prepareExit(t);
 
@@ -515,6 +525,7 @@ describe('relay', () => {
     await t.prove(receipt);
     await retryUntil(async () => (await recipientBalance()) === EXIT_AMOUNT, 'exit executed', 60, 0.5);
     expect(await t.aztecBalance(t.relayerAddress)).toEqual(relayerBalance);
+    await t.expectPaidGasToCoverTransaction(toRelayRequest(t.app, params));
 
     await warpNearRefund({ request: toRelayRequest(t.app, params) });
     await retryUntil(

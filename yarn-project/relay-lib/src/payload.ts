@@ -4,7 +4,7 @@ import { FieldReader } from '@aztec-labs/foundation/serialize';
 import type { FunctionSelector } from '@aztec-labs/stdlib/abi';
 import { type Tx, TxHash } from '@aztec-labs/stdlib/tx';
 
-import { type Address, type Hex, bytesToHex, hexToBytes } from 'viem';
+import { type Address, type Hex, bytesToHex, hexToBytes, size } from 'viem';
 
 import { RELAY_ARGS_SIZES, type RelayArgsSize, packArgs, unpackArgs } from './args.js';
 import { type RelayRequest, computeArgsHash } from './request.js';
@@ -39,6 +39,7 @@ export function toRelayRequest(app: AztecAddress, params: RelayRequestParams): R
     target: params.target,
     selector: params.selector,
     argsHash: computeArgsHash(params.args),
+    argsLen: size(params.args),
     hasPrecondition: params.preconditionMessage !== undefined,
     gasLimit: params.gasLimit,
     maxAztecPerGas: params.maxAztecPerGas,

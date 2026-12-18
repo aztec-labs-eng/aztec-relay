@@ -119,6 +119,11 @@ async function main() {
       }
     : undefined;
 
+  const minRelayProfit = BigInt(process.env.MIN_RELAY_PROFIT || 0);
+  if (minRelayProfit < 0n) {
+    throw new Error(`MIN_RELAY_PROFIT must not be negative`);
+  }
+
   const node = createAztecNodeClient(env('AZTEC_NODE_URL'));
   const oxide = OXIDE_SETTINGS.some(name => process.env[name])
     ? (await import('@aztec-relay/oxide')).createOxide({
@@ -140,6 +145,7 @@ async function main() {
     prover,
     screener: await createScreener(l1, submitter.address),
     oxide,
+    minRelayProfit,
   });
   relayer.start();
   process.once('SIGINT', () => void relayer.stop());

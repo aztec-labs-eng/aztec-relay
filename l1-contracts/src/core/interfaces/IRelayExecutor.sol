@@ -5,7 +5,7 @@ import {IRollup} from "@aztec/core/interfaces/IRollup.sol";
 import {RelayCall} from "@core/RelayLib.sol";
 
 interface IRelayExecutor {
-  event CallExecuted(bytes32 indexed requestId, uint256 gasUsed);
+  event CallExecuted(bytes32 indexed requestId, uint256 callGas);
 
   error AlreadyExecuted();
   error Expired();
@@ -13,7 +13,7 @@ interface IRelayExecutor {
   error InsufficientGas();
   error CallFailed();
 
-  function execute(RelayCall calldata _call) external returns (uint256 gasUsed);
+  function execute(RelayCall calldata _call) external returns (uint256 callGas);
 
   function receipts(bytes32 _requestId) external view returns (address relayer, uint96 gasPayment);
 

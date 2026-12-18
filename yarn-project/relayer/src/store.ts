@@ -80,6 +80,7 @@ function toRequestRecord({ request, l2TxHash }: StoredRecord): RequestRecord {
       target: request.target,
       selector: request.selector,
       argsHash: request.argsHash,
+      argsLen: request.argsLen,
       hasPrecondition: request.hasPrecondition,
       gasLimit: BigInt(request.gasLimit),
       maxAztecPerGas: BigInt(request.maxAztecPerGas),

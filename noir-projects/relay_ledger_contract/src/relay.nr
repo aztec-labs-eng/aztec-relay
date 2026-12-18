@@ -3,6 +3,13 @@ use aztec::protocol::{
     hash::sha256_to_field,
     traits::{Deserialize, Serialize, ToField},
 };
+use std::cmp::max;
+
+global OVERHEAD_GAS: u128 = 74_000;
+global CALL_ACCESS_GAS: u128 = 5_300;
+global PRECONDITION_OVERHEAD_GAS: u128 = 12_700;
+global OVERHEAD_GAS_PER_ARGS_BYTE: u128 = 17;
+global FLOOR_GAS_PER_ARGS_BYTE: u128 = 40;
 
 // The arguments of a request other than `args`, in the order that a relayer reads them from the tx.
 #[derive(Deserialize, Serialize)]
@@ -31,6 +38,7 @@ pub struct RelayRequest {
     pub target: EthAddress,
     pub selector: u32,
     pub args_hash: Field,
+    pub args_len: u32,
     pub has_precondition: bool,
     pub gas_limit: u64,
     pub max_aztec_per_gas: u128,
@@ -48,7 +56,23 @@ impl RelayRequest {
     }
 
     pub fn max_cost(self) -> u128 {
-        (self.gas_limit as u128) * self.max_aztec_per_gas + self.relay_tip + self.latency_tip
+        self.max_paid_gas() * self.max_aztec_per_gas + self.relay_tip + self.latency_tip
+    }
+
+    fn max_paid_gas(self) -> u128 {
+        let args_len = self.args_len as u128;
+        let call_gas = self.gas_limit as u128 + CALL_ACCESS_GAS;
+        let precondition_gas = if self.has_precondition {
+            PRECONDITION_OVERHEAD_GAS
+        } else {
+            0
+        };
+        OVERHEAD_GAS
+            + precondition_gas
+            + max(
+                call_gas + args_len * OVERHEAD_GAS_PER_ARGS_BYTE,
+                args_len * FLOOR_GAS_PER_ARGS_BYTE,
+            )
     }
 }
 

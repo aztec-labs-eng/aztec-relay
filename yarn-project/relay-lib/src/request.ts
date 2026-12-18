@@ -9,6 +9,7 @@ export interface RelayRequest {
   target: Address;
   selector: number;
   argsHash: Hex;
+  argsLen: number;
   hasPrecondition: boolean;
   gasLimit: bigint;
   maxAztecPerGas: bigint;
@@ -21,6 +22,11 @@ export interface RelayRequest {
 }
 
 const ETH_PER_FEE_ASSET_PRECISION = 10n ** 12n;
+const OVERHEAD_GAS = 74_000n;
+const CALL_ACCESS_GAS = 5_300n;
+const PRECONDITION_OVERHEAD_GAS = 12_700n;
+const OVERHEAD_GAS_PER_ARGS_BYTE = 17n;
+const FLOOR_GAS_PER_ARGS_BYTE = 40n;
 
 function sha256ToField(data: Hex): Hex {
   return sha256ToFr([Buffer.from(hexToBytes(data))]).toString();
@@ -51,6 +57,7 @@ export function computeRequestId(request: RelayRequest): Hex {
         { type: 'address' },
         { type: 'uint32' },
         { type: 'bytes32' },
+        { type: 'uint32' },
         { type: 'bool' },
         { type: 'uint64' },
         { type: 'uint128' },
@@ -66,6 +73,7 @@ export function computeRequestId(request: RelayRequest): Hex {
         request.target,
         request.selector,
         request.argsHash,
+        request.argsLen,
         request.hasPrecondition,
         request.gasLimit,
         request.maxAztecPerGas,
@@ -90,8 +98,21 @@ export function lastDeadline(request: RelayRequest): bigint {
     : request.deadline;
 }
 
+const min = (a: bigint, b: bigint) => (a < b ? a : b);
+const max = (a: bigint, b: bigint) => (a > b ? a : b);
+
+export function paidGas(request: RelayRequest, callGas: bigint): bigint {
+  const argsLen = BigInt(request.argsLen);
+  const call = min(callGas, request.gasLimit + CALL_ACCESS_GAS);
+  return (
+    OVERHEAD_GAS +
+    (request.hasPrecondition ? PRECONDITION_OVERHEAD_GAS : 0n) +
+    max(call + argsLen * OVERHEAD_GAS_PER_ARGS_BYTE, argsLen * FLOOR_GAS_PER_ARGS_BYTE)
+  );
+}
+
 export function maxGasPayment(request: RelayRequest): bigint {
-  return request.gasLimit * request.maxAztecPerGas;
+  return paidGas(request, request.gasLimit + CALL_ACCESS_GAS) * request.maxAztecPerGas;
 }
 
 export function maxCost(request: RelayRequest): bigint {
@@ -100,19 +121,18 @@ export function maxCost(request: RelayRequest): bigint {
 
 export function gasPayment(
   request: RelayRequest,
-  gasUsed: bigint,
+  callGas: bigint,
   gasPrice: bigint,
   baseFee: bigint,
   ethPerFeeAsset: bigint,
 ): bigint {
-  const used = gasUsed < request.gasLimit ? gasUsed : request.gasLimit;
-  const min = (a: bigint, b: bigint) => (a < b ? a : b);
+  const gas = paidGas(request, callGas);
   // What the relayer's transaction pays for the gas: the base fee plus its priority fee.
-  const cost = ethToFeeAsset(used * gasPrice, ethPerFeeAsset);
+  const cost = ethToFeeAsset(gas * gasPrice, ethPerFeeAsset);
   // The most the app pays at this base fee: the base fee plus its max priority fee.
-  const priorityCap = ethToFeeAsset(used * baseFee, ethPerFeeAsset) + used * request.maxPriorityAztecPerGas;
+  const priorityCap = ethToFeeAsset(gas * baseFee, ethPerFeeAsset) + gas * request.maxPriorityAztecPerGas;
   // The most the app pays at any base fee.
-  const cap = used * request.maxAztecPerGas;
+  const cap = gas * request.maxAztecPerGas;
   // The app pays the relayer's cost, up to its two caps.
   return min(min(cost, priorityCap), cap);
 }

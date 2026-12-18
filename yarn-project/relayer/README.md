@@ -22,6 +22,7 @@ yarn workspace @aztec-relay/relayer start
 | `RELAY_VAULT`                 | The `RelayVault` address on L1.                                                                              |
 | `RELAYER_STATE_PATH`          | Path to a JSON file storing the relayer state.                                                               |
 | `FLASHBOTS_BLOCK_RANGE`       | Optional, mainnet only: how many blocks Flashbots Protect tries a transaction before it drops it. Default 5. |
+| `MIN_RELAY_PROFIT`            | Optional: the least a request's relay tip must leave after the claim, in wei of ETH. Default 0.              |
 | `PROVER_NODE_ADMIN_URL`       | Optional: a prover node's admin RPC. It enables latency tips, see below.                                     |
 | `PROVER_NODE_API_KEY`         | Optional: its API key.                                                                                       |
 | `PROVING_COST_PER_CHECKPOINT` | With a prover node: the off-chain cost of proving one checkpoint, in AZTEC wei.                              |
@@ -46,7 +47,9 @@ A request an hour from its refund is claimed at any base fee, so that the relaye
 relayer cannot read the claim base fee, it claims only such requests.
 
 The relayer prices the gas of a request's claim at the claim base fee, so a request's relay tip pays for its claim at
-that price. A wallet can read the same price with `claimBaseFee` from `@aztec-relay/relay-lib`.
+that price: 120,000 gas, and 100,000 more with a latency tip. The rest of the tip is the relayer's profit, and the
+relayer requires at least `MIN_RELAY_PROFIT` of it. A wallet can read the same price with `claimBaseFee` from
+`@aztec-relay/relay-lib`.
 
 `L1_RPC_URL` must serve `eth_feeHistory` as far back as 7 × 1,024 blocks, in calls of 1,024 blocks.
 

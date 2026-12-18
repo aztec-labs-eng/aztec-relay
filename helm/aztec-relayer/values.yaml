@@ -13,6 +13,7 @@ addressConfigMap:
 aztecNodeUrl: ""
 relayLedger: ""
 relayVault: ""
+minRelayProfit: ""
 
 prover:
   adminUrl: ""

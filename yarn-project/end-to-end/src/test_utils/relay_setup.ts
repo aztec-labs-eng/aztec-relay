@@ -41,6 +41,7 @@ import {
   type RelayRequestParams,
   computeCreditContent,
   computeRequestId,
+  paidGas,
   requestMessageLeaf,
   toOutboxWitness,
   toRelayRequest,
@@ -225,12 +226,14 @@ export class RelaySetup {
     prover,
     screener,
     oxide,
+    minRelayProfit,
   }: {
     submitter?: Submitter;
     statePath?: string;
     prover?: ProverConfig;
     screener?: Screener;
     oxide?: RelayerConfig['oxide'];
+    minRelayProfit?: bigint;
   } = {}): Relayer {
     const relayer = new Relayer({
       node: this.context.aztecNode,
@@ -242,6 +245,7 @@ export class RelaySetup {
       prover,
       screener,
       oxide,
+      minRelayProfit,
       pollIntervalMs: 500,
     });
     relayer.start();
@@ -336,6 +340,18 @@ export class RelaySetup {
     const { receipt } = await this.requestRelayCall(params).send({ from: this.app });
     const request = toRelayRequest(this.app, params);
     return { params, request, id: computeRequestId(request), receipt };
+  }
+
+  async expectPaidGasToCoverTransaction(request: RelayRequest): Promise<void> {
+    const [executed] = await this.l1.getContractEvents({
+      address: this.executor,
+      abi: RelayExecutorAbi,
+      eventName: 'CallExecuted',
+      args: { requestId: computeRequestId(request) },
+      fromBlock: 0n,
+    });
+    const { gasUsed } = await this.l1.getTransactionReceipt({ hash: executed.transactionHash });
+    expect(paidGas(request, executed.args.callGas!)).toBeGreaterThanOrEqual(gasUsed);
   }
 
   async proofLatencyTip(): Promise<bigint> {

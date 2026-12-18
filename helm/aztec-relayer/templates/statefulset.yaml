@@ -69,6 +69,10 @@ spec:
               value: {{ .Values.relayVault | quote }}
             - name: RELAYER_STATE_PATH
               value: {{ include "aztec-relayer.statePath" . | quote }}
+            {{- if .Values.minRelayProfit }}
+            - name: MIN_RELAY_PROFIT
+              value: {{ .Values.minRelayProfit | quote }}
+            {{- end }}
             {{- if .Values.prover.adminUrl }}
             - name: PROVER_NODE_ADMIN_URL
               value: {{ .Values.prover.adminUrl | quote }}

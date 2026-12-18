@@ -11,7 +11,7 @@ import {IRelayExecutor} from "@core/interfaces/IRelayExecutor.sol";
 import {IRelayVault} from "@core/interfaces/IRelayVault.sol";
 import {ProofTimestamper} from "@core/ProofTimestamper.sol";
 import {RelayExecutor} from "@core/RelayExecutor.sol";
-import {Claim, OutboxWitness, RelayCall, RelayRequest} from "@core/RelayLib.sol";
+import {Claim, OutboxWitness, RelayCall, RelayLib, RelayRequest} from "@core/RelayLib.sol";
 import {RelayVault} from "@core/RelayVault.sol";
 import {ERC20} from "@oz/token/ERC20/ERC20.sol";
 import {Test} from "forge-std/Test.sol";
@@ -67,6 +67,7 @@ contract RelayVaultTest is Test {
     request.app = APP;
     request.target = address(new NoopTarget());
     request.argsHash = Hash.sha256ToField(relayCall.args);
+    request.argsLen = uint32(relayCall.args.length);
     request.gasLimit = 100_000;
     request.maxAztecPerGas = 1e12;
     request.relayTip = 1e18;
@@ -164,7 +165,7 @@ contract RelayVaultTest is Test {
     vm.warp(relayCall.request.deadline + vault.CLAIM_WINDOW() + 1);
     vault.refund(relayCall.request, witness);
     assertEq(token.balanceOf(prover), LATENCY_TIP);
-    assertEq(vault.remainders(APP), _maxGasPayment() + relayCall.request.relayTip);
+    assertEq(vault.remainders(APP), 179_844e12 + relayCall.request.relayTip);
   }
 
   function test_aRefundByTheFirstProverPaysItTheLatencyTip() public {
@@ -245,7 +246,11 @@ contract RelayVaultTest is Test {
     return vault.claim(claims);
   }
 
+  function maxGasPayment(RelayRequest calldata _request) external pure returns (uint256) {
+    return RelayLib.maxGasPayment(_request);
+  }
+
   function _maxGasPayment() internal view returns (uint256) {
-    return uint256(relayCall.request.gasLimit) * relayCall.request.maxAztecPerGas;
+    return this.maxGasPayment(relayCall.request);
   }
 }

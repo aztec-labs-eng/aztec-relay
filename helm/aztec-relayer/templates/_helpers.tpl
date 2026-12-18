@@ -50,6 +50,9 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- fail "privateKey must be a nonzero 32-byte hex key when web3signerUrl is unset" -}}
 {{- end -}}
 {{- end -}}
+{{- if and .Values.minRelayProfit (not (regexMatch "^[0-9]+$" (toString .Values.minRelayProfit))) -}}
+{{- fail "minRelayProfit must be a nonnegative integer (use a quoted string)" -}}
+{{- end -}}
 {{- if .Values.prover.adminUrl -}}
 {{- range $key := list "provingCostPerCheckpoint" "provingSeconds" -}}
 {{- if not (regexMatch "^[0-9]+$" (toString (get $.Values.prover $key))) -}}

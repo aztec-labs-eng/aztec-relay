@@ -106,6 +106,7 @@ contract OxideWithdrawerTest is Test {
     relayCall.request.target = address(withdrawer);
     relayCall.request.selector = uint32(OxideWithdrawer.withdraw.selector);
     relayCall.request.argsHash = Hash.sha256ToField(relayCall.args);
+    relayCall.request.argsLen = uint32(relayCall.args.length);
     relayCall.request.hasPrecondition = true;
     relayCall.request.gasLimit = 10_000_000;
     relayCall.request.deadline = DEADLINE;

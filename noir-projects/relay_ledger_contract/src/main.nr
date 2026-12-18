@@ -112,6 +112,7 @@ pub contract RelayLedger {
             target: params.target,
             selector: params.selector,
             args_hash: params.args_hash,
+            args_len: params.args_len,
             has_precondition: params.precondition_message.is_some(),
             gas_limit: params.gas_limit,
             max_aztec_per_gas: params.max_aztec_per_gas,

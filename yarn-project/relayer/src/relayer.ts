@@ -15,8 +15,12 @@ import type { TxHash } from '@aztec-labs/stdlib/tx';
 import { RelayExecutorAbi, RelayVaultAbi } from '@aztec-relay/l1-contracts';
 import { RelayLedgerContract } from '@aztec-relay/noir-contracts.js/RelayLedger';
 import {
+  CLAIM_GAS_ALLOWANCE,
+  LATENCY_TIP_GAS_ALLOWANCE,
   type MessageDomain,
   type OutboxWitness,
+  PROOF_GAS,
+  PROOF_GAS_PER_CHECKPOINT,
   type RelayRequest,
   type RelayRequestParams,
   claimBaseFee,
@@ -130,17 +134,11 @@ const GAS_LIMIT_BUFFER_PERCENT = 120n;
 // The most gas that a tx of the relayer gets: the cap of EIP-7825. With EIP-8037, a tx with more pays for new state
 // out of gas that `gasleft()` does not count, and the executor measures less than the call cost.
 const MAX_TX_GAS = 2n ** 24n;
-// A later `claim` of one request costs up to about 120k gas alone, and less in a batch. Only the first claim of an app
-// or of a relayer costs more.
-const CLAIM_GAS_ALLOWANCE = 120_000n;
-const LATENCY_TIP_GAS_ALLOWANCE = 100_000n;
 const LATENCY_TIP_REFUND_GAS = CLAIM_GAS_ALLOWANCE + LATENCY_TIP_GAS_ALLOWANCE;
 // As many claims as fit one tx under the gas cap.
 const MAX_CLAIMS_PER_TX = Number(MAX_TX_GAS / withBuffer(CLAIM_GAS_ALLOWANCE + LATENCY_TIP_GAS_ALLOWANCE));
 const CLAIM_MARGIN = 60n * 60n;
 const CLAIM_BASE_FEE_REFRESH_MS = 5 * 60 * 1000;
-const PROOF_GAS = 1_500_000n;
-const PROOF_GAS_PER_CHECKPOINT = 37_000n;
 const PROVER_NODE_SYNC_MS = 1000;
 const L1_BLOCKS_PER_DAY = 7_200n;
 const RETRY_BACKOFF_MS = 1000;

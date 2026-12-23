@@ -140,9 +140,10 @@ The latency tip goes to the prover that earned it. The rest of what the ledger d
 
 ### Estimating the relay tip
 
-A wallet prices the claim at 120,000 gas, plus 100,000 with a latency tip, at the 10th percentile of the last day's L1
-base fees, which `claimBaseFee` in `@aztec-relay/relay-lib` reads. A node that serves less history gives the percentile
-of what it serves. The wallet adds a margin for price moves and the relayer's profit.
+A wallet prices the claim at `CLAIM_GAS_ALLOWANCE`, plus `LATENCY_TIP_GAS_ALLOWANCE` with a latency tip, at the 10th
+percentile of the last day's L1 base fees, which `claimBaseFee` reads. All three are in `@aztec-relay/relay-lib`. A node
+that serves less history gives the percentile of what it serves. The wallet adds a margin for price moves and the
+relayer's profit.
 
 ## Relayer
 

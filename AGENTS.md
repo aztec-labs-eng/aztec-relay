@@ -36,6 +36,12 @@ outputs are required.
 - All dependencies: `./bootstrap.sh deps`.
 - L1 build: `./l1-contracts/bootstrap.sh build`.
 - L1 tests: `./l1-contracts/bootstrap.sh test`.
+- L1 gas report: `./l1-contracts/bootstrap.sh gas_report` runs the benchmark in `l1-contracts/test/gas` and writes
+  `l1-contracts/gas_report.md`. `./l1-contracts/bootstrap.sh gas_report_diff <base ref>` compares it with the one
+  committed at `<base ref>`.
+- zk.money gas report: `./l1-contracts/bootstrap.sh zkmoney_gas_report <zkmoney checkout>` relays zk.money's real L1
+  calls on its pinned mainnet state and writes `l1-contracts/zkmoney_gas_report.md`. The checkout needs zk.money's
+  dependencies and its `RelayWithdrawalAdapter`.
 - Noir build: `./noir-projects/bootstrap.sh [<package>...]`.
 - Noir tests: `./noir-projects/bootstrap.sh test`. It compiles the contracts and runs the TXE tests.
 - TypeScript build: `(cd yarn-project && yarn workspace <package-name> run build)`. `@aztec-relay/noir-contracts.js`

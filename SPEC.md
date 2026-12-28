@@ -70,8 +70,9 @@ is not in the figure. The dashed edge is the payment to the relayer.
    batch of requests. For each, the vault consumes the message and checks that the request's receipt names the caller.
    It pays the relayer in one transfer. It adds each app's change to the app's remainder, a balance that the vault
    keeps for the app.
-5. **Refund.** If nobody claims a request, anyone can call `refund` on the vault after its last deadline, the later
-   of `deadline` and `latencyDeadline`, plus a claim window of one day. The vault consumes the message, pays a latency
+5. **Refund.** If nobody claims a request, anyone can call `refund` on the vault. A request that never ran can be
+   refunded right after its last deadline, the later of `deadline` and `latencyDeadline`, because it cannot run any
+   more. One that ran can be refunded a claim window of one day later. The vault consumes the message, pays a latency
    tip that a prover earned, and adds the rest of the request's maximum cost to the app's remainder. The window must
    be long enough for a proof to cover the request, so that a relayer that executes just before the deadline can
    still claim.

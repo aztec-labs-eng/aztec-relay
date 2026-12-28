@@ -752,7 +752,7 @@ describe('relay', () => {
     await t.prove(sent.receipt);
 
     await expect(t.l1.simulateContract(await refund(sent))).rejects.toThrow(/RefundTooEarly/);
-    await t.warpL1To(sent.request.deadline + CLAIM_WINDOW + 1n);
+    await t.warpL1To(sent.request.deadline + 1n);
     await t.sendL1(await t.l1.writeContract(await refund(sent)));
     expect(await t.remainder()).toEqual(remainder + maxCost(sent.request));
 

@@ -218,6 +218,28 @@ contract RelayVaultTest is Test {
     assertEq(vault.remainders(APP), _maxGasPayment() + relayCall.request.relayTip + LATENCY_TIP);
   }
 
+  function test_aRequestThatNeverRanIsRefundedRightAfterItsLastDeadline() public {
+    relayCall.request.latencyDeadline = relayCall.request.deadline + 100;
+    vm.warp(relayCall.request.latencyDeadline);
+    vm.expectRevert(IRelayVault.RefundTooEarly.selector);
+    vault.refund(relayCall.request, witness);
+
+    vm.warp(relayCall.request.latencyDeadline + 1);
+    vault.refund(relayCall.request, witness);
+    assertEq(vault.remainders(APP), _maxGasPayment() + relayCall.request.relayTip + LATENCY_TIP);
+  }
+
+  function test_aRequestThatRanIsRefundedOnlyAfterTheClaimWindow() public {
+    _execute();
+    vm.warp(relayCall.request.deadline + vault.CLAIM_WINDOW());
+    vm.expectRevert(IRelayVault.RefundTooEarly.selector);
+    vault.refund(relayCall.request, witness);
+
+    vm.warp(relayCall.request.deadline + vault.CLAIM_WINDOW() + 1);
+    vault.refund(relayCall.request, witness);
+    assertEq(vault.remainders(APP), _maxGasPayment() + relayCall.request.relayTip + LATENCY_TIP);
+  }
+
   function _prove() internal {
     _prove(EPOCH, FIRST_CHECKPOINT, FIRST_CHECKPOINT - 1, CHECKPOINT);
   }

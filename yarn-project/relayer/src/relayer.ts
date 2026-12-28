@@ -19,7 +19,7 @@ import {
   LATENCY_TIP_GAS_ALLOWANCE,
   type MessageDomain,
   type OutboxWitness,
-  PROOF_GAS,
+  PROOF_BASE_GAS,
   PROOF_GAS_PER_CHECKPOINT,
   type RelayRequest,
   type RelayRequestParams,
@@ -401,7 +401,7 @@ export class Relayer {
     }
     const reward = covered.reduce((sum, { request }) => sum + request.latencyTip, 0n);
     const count = BigInt(checkpoints.length);
-    const gas = PROOF_GAS + PROOF_GAS_PER_CHECKPOINT * count + LATENCY_TIP_REFUND_GAS * BigInt(covered.length);
+    const gas = PROOF_BASE_GAS + PROOF_GAS_PER_CHECKPOINT * count + LATENCY_TIP_REFUND_GAS * BigInt(covered.length);
     const cost = gasCost(gas, quote.baseFee, quote);
     const what = `The proof of epoch ${epochNumber} through checkpoint ${last.checkpointNumber}`;
     if (!this.#covers(what, reward - prover.provingCostPerCheckpoint * count, cost, quote)) {

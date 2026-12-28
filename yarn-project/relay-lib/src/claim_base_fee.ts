@@ -8,7 +8,7 @@ const CLAIM_BASE_FEE_PERCENTILE = 10;
 
 /**
  * Returns the 10th percentile, in wei, of the base fees of the last 7 × 1,024 L1 blocks (about 24 hours), or of every
- * block on a shorter chain. Throws if the node does not serve all of them.
+ * block on a shorter chain.
  */
 export async function claimBaseFee(l1: Pick<PublicClient, 'getBlockNumber' | 'getFeeHistory'>): Promise<bigint> {
   const latest = await l1.getBlockNumber();

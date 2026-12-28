@@ -12,17 +12,20 @@ const CLAIM_BASE_FEE_PERCENTILE = 10;
  */
 export async function claimBaseFee(l1: Pick<PublicClient, 'getBlockNumber' | 'getFeeHistory'>): Promise<bigint> {
   const latest = await l1.getBlockNumber();
-  const newestBlocks: bigint[] = [];
-  for (let newest = latest; newest >= 0n && newest > latest - CLAIM_BASE_FEE_BLOCKS; newest -= MAX_FEE_HISTORY_BLOCKS) {
-    newestBlocks.push(newest);
+  const blocks = latest + 1n < CLAIM_BASE_FEE_BLOCKS ? latest + 1n : CLAIM_BASE_FEE_BLOCKS;
+  const baseFees: bigint[] = [];
+  // One call at a time: Nethermind rejects parallel `eth_feeHistory` calls for older blocks above a quarter of its cores.
+  for (let newest = latest; newest > latest - blocks; newest -= MAX_FEE_HISTORY_BLOCKS) {
+    const { baseFeePerGas } = await l1.getFeeHistory({
+      blockCount: Number(MAX_FEE_HISTORY_BLOCKS),
+      blockNumber: newest,
+      rewardPercentiles: [],
+    });
+    baseFees.push(...baseFeePerGas.slice(0, -1));
   }
-  const histories = await Promise.all(
-    newestBlocks.map(blockNumber =>
-      l1.getFeeHistory({ blockCount: Number(MAX_FEE_HISTORY_BLOCKS), blockNumber, rewardPercentiles: [] }),
-    ),
-  );
-  const baseFees = histories
-    .flatMap(({ baseFeePerGas }) => baseFeePerGas.slice(0, -1))
-    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  if (BigInt(baseFees.length) !== blocks) {
+    throw new Error(`The L1 node serves the base fees of ${baseFees.length} of the last ${blocks} blocks`);
+  }
+  baseFees.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   return baseFees[Math.floor((baseFees.length * CLAIM_BASE_FEE_PERCENTILE) / 100)];
 }

@@ -47,11 +47,12 @@ A request an hour from its refund is claimed at any base fee, so that the relaye
 relayer cannot read the claim base fee, it claims only such requests.
 
 The relayer prices the gas of a request's claim at the claim base fee, so a request's relay tip pays for its claim at
-that price: 120,000 gas, and 100,000 more with a latency tip. The rest of the tip is the relayer's profit, and the
-relayer requires at least `MIN_RELAY_PROFIT` of it. A wallet can read the same price with `claimBaseFee` from
-`@aztec-relay/relay-lib`.
+that price: `CLAIM_GAS_ALLOWANCE`, and `LATENCY_TIP_GAS_ALLOWANCE` more with a latency tip. The rest of the tip is the
+relayer's profit, and the relayer requires at least `MIN_RELAY_PROFIT` of it. A wallet can read the same price with
+`claimBaseFee`. All three are in `@aztec-relay/relay-lib`.
 
 `L1_RPC_URL` must serve `eth_feeHistory` as far back as 7 × 1,024 blocks, in calls of 1,024 blocks.
+Without it, the relayer runs no request.
 
 ## Sanctions screening
 

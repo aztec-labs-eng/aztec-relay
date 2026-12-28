@@ -811,7 +811,7 @@ describe('relay', () => {
     expect(await t.ledgerBalance()).toEqual(balance);
   });
 
-  it('sweep on a node that serves less than a day of fee history', async () => {
+  it('sweep on a chain longer than the fee history of anvil', async () => {
     await t.prove((await t.requestRelay(await sweepParams())).receipt);
     await t.mineL1Blocks(ANVIL_FEE_HISTORY_BLOCKS + 1);
     await t.warpL1To((await t.l1Time()) + 1n);

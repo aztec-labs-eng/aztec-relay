@@ -14,6 +14,7 @@ export async function claimBaseFee(l1: Pick<PublicClient, 'getBlockNumber' | 'ge
   const latest = await l1.getBlockNumber();
   const blocks = latest + 1n < CLAIM_BASE_FEE_BLOCKS ? latest + 1n : CLAIM_BASE_FEE_BLOCKS;
   const baseFees: bigint[] = [];
+  // One call at a time: Nethermind rejects parallel `eth_feeHistory` calls for older blocks above a quarter of its cores.
   for (let newest = latest; newest > latest - blocks; newest -= MAX_FEE_HISTORY_BLOCKS) {
     const { baseFeePerGas } = await l1.getFeeHistory({
       blockCount: Number(MAX_FEE_HISTORY_BLOCKS),

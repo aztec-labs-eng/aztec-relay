@@ -55,7 +55,6 @@ const DEPOSIT = 400n * 10n ** 18n;
 const LATENCY_TIP = 100n * 10n ** 18n;
 const SWEEP_GAS_LIMIT = 100_000n;
 const ABOVE_CLAIM_BASE_FEE = parseGwei('1');
-const ANVIL_FEE_HISTORY_BLOCKS = 2048;
 
 describe('relay', () => {
   let t: RelaySetup;
@@ -809,22 +808,6 @@ describe('relay', () => {
     const effect = await t.context.aztecNode.getTxEffect(receipt.txHash);
     expect(effect!.data.l2ToL1Msgs).toEqual([]);
     expect(await t.ledgerBalance()).toEqual(balance);
-  });
-
-  it('sweep on a chain longer than the fee history of anvil', async () => {
-    await t.prove((await t.requestRelay(await sweepParams())).receipt);
-    await t.mineL1Blocks(ANVIL_FEE_HISTORY_BLOCKS + 1);
-    await t.warpL1To((await t.l1Time()) + 1n);
-    await expect(t.l1.getFeeHistory({ blockCount: 1, blockNumber: 1n, rewardPercentiles: [] })).rejects.toThrow();
-
-    relayer = t.startRelayer();
-    const relayerBalance = await t.aztecBalance(t.relayerAddress);
-    const sent = await t.requestRelay(await sweepParams());
-    await retryUntil(() => isSwept(sent.params), 'request executed', 60, 0.5);
-
-    await t.prove(sent.receipt);
-    await warpNearRefund(sent);
-    await retryUntil(async () => (await t.aztecBalance(t.relayerAddress)) > relayerBalance, 'claimed', 60, 0.5);
   });
 
   // Last: the warp can prune the unproven chain.

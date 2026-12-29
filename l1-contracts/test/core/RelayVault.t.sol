@@ -162,7 +162,7 @@ contract RelayVaultTest is Test {
 
   function test_aRefundPaysAnEarnedLatencyTipToTheFirstProver() public {
     _prove();
-    vm.warp(relayCall.request.deadline + vault.CLAIM_WINDOW() + 1);
+    vm.warp(relayCall.request.deadline + 1);
     vault.refund(relayCall.request, witness);
     assertEq(token.balanceOf(prover), LATENCY_TIP);
     assertEq(vault.remainders(APP), 179_844e12 + relayCall.request.relayTip);
@@ -170,7 +170,7 @@ contract RelayVaultTest is Test {
 
   function test_aRefundByTheFirstProverPaysItTheLatencyTip() public {
     _prove();
-    vm.warp(relayCall.request.deadline + vault.CLAIM_WINDOW() + 1);
+    vm.warp(relayCall.request.deadline + 1);
     vm.prank(prover);
     vault.refund(relayCall.request, witness);
     assertEq(token.balanceOf(prover), LATENCY_TIP);
@@ -212,7 +212,23 @@ contract RelayVaultTest is Test {
     assertEq(vault.latencyTipProver(relayCall.request, witness), address(0));
   }
 
-  function test_aRefundReturnsAnUnearnedLatencyTipToTheApp() public {
+  function test_aRequestThatNeverRanIsRefundedRightAfterItsLastDeadline() public {
+    relayCall.request.latencyDeadline = relayCall.request.deadline + 100;
+    vm.warp(relayCall.request.latencyDeadline);
+    vm.expectRevert(IRelayVault.RefundTooEarly.selector);
+    vault.refund(relayCall.request, witness);
+
+    vm.warp(relayCall.request.latencyDeadline + 1);
+    vault.refund(relayCall.request, witness);
+    assertEq(vault.remainders(APP), _maxGasPayment() + relayCall.request.relayTip + LATENCY_TIP);
+  }
+
+  function test_aRequestThatRanIsRefundedOnlyAfterTheClaimWindow() public {
+    _execute();
+    vm.warp(relayCall.request.deadline + vault.CLAIM_WINDOW());
+    vm.expectRevert(IRelayVault.RefundTooEarly.selector);
+    vault.refund(relayCall.request, witness);
+
     vm.warp(relayCall.request.deadline + vault.CLAIM_WINDOW() + 1);
     vault.refund(relayCall.request, witness);
     assertEq(vault.remainders(APP), _maxGasPayment() + relayCall.request.relayTip + LATENCY_TIP);

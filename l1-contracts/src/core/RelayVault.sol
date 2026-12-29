@@ -64,8 +64,8 @@ contract RelayVault is IRelayVault {
     AZTEC.safeTransfer(msg.sender, total);
   }
 
-  /// @notice Returns an unclaimed request's payment to its app's remainder, once the claim window of a request that ran
-  /// has passed, or right after the last deadline of a request that never ran.
+  /// @notice Returns an unclaimed request's payment to its app's remainder. Opens after the request's last deadline, or
+  /// `CLAIM_WINDOW` later if the request ran.
   function refund(RelayRequest calldata _request, OutboxWitness calldata _witness) external {
     bytes32 id = RelayLib.requestId(_request);
     (address relayer,) = EXECUTOR.receipts(id);

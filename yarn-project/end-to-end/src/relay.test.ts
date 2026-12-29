@@ -660,7 +660,7 @@ describe('relay', () => {
 
     const proverBalance = await t.aztecBalance(prover);
     const remainder = await t.remainder();
-    await t.warpL1To(sent.request.deadline + CLAIM_WINDOW + 1n);
+    await t.warpL1To(sent.request.deadline + 1n);
     await t.sendL1(await t.l1.writeContract(await refund(sent)));
     expect(await t.aztecBalance(prover)).toEqual(proverBalance + LATENCY_TIP);
     expect(await t.remainder()).toEqual(remainder + maxGasPayment(sent.request) + RELAY_TIP);
@@ -675,7 +675,7 @@ describe('relay', () => {
     await t.timestampProvenTip();
 
     const remainder = await t.remainder();
-    await t.warpL1To(sent.request.deadline + CLAIM_WINDOW + 1n);
+    await t.warpL1To(sent.request.deadline + 1n);
     await t.sendL1(await t.l1.writeContract(await refund(sent)));
     expect(await t.remainder()).toEqual(remainder + maxCost(sent.request));
   });

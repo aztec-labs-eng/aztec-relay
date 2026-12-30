@@ -58,10 +58,10 @@ is not in the figure. The dashed edge is the payment to the relayer.
 2. **Request.** The app calls `request_relay_<n>_fields` on the ledger. The ledger has one such function per size of the
    arguments, from 16 to 2,048 fields of 31 bytes, and the app calls the smallest that holds them. The ledger
    debits the app by the most that the request can cost, and sends the request id to the vault as the request
-   message. It emits only a marker event. The fields and the arguments travel in the L2 tx, as inputs that the
-   ledger's public call never reads. They never reach blobs, so they cost no DA gas. A relayer fetches them from a
-   node before the tx is finalized. The ledger does not check `argsHash` against the arguments. The relayer does,
-   and skips a request that does not match.
+   message. It emits the request's fields in a `RelayRequested` event, which reaches blobs. The arguments and the
+   precondition message travel in the L2 tx, as inputs that the ledger's public call never reads. They never reach
+   blobs, so they cost no DA gas. A relayer fetches them from a node before the tx is finalized. The ledger does not
+   check `argsHash` against the arguments. The relayer does, and skips a request that does not match.
 3. **Execute.** A relayer calls `execute` on the executor with one request. The executor checks the deadline,
    `argsLen` and `argsHash`, calls `selector` on the target with the arguments and `gasLimit`, and measures the gas
    that the call used. A failed call reverts, so it is never paid. The executor records the [receipt](#receipts) under
@@ -75,7 +75,8 @@ is not in the figure. The dashed edge is the payment to the relayer.
    it cannot run any more. One that ran can be refunded a claim window of one day later. The vault consumes the
    message, pays a latency tip that a prover earned, and adds the rest of the request's maximum cost to the app's
    remainder. The window must be long enough for a proof to cover the request, so that a relayer that executes just
-   before the deadline can still claim.
+   before the deadline can still claim. A refund needs only the request's event and, once the request is proven, its
+   message's witness. Neither expires.
 6. **Remainder.** Anyone can call `pushRemainder`, which sends an app's remainder to the ledger as another credit
    message. The app cannot withdraw on L1, because L1 cannot tell who controls an L2 app. The ledger has no
    withdrawal either, so an app's balance can only pay for relay requests.
@@ -121,7 +122,7 @@ the call again and take the payment, and the relayer whose run is not paid would
 
 If the request's block is dropped or pruned, the request message never reaches the Outbox, and the relayer is paid
 only if the app sends the same request again. This risk is accepted. Once sequencers relay, the proposer and the
-relayer are likely to be the same entity, and the risk will goes away.
+relayer are likely to be the same entity, and the risk will go away.
 
 ## Payment
 

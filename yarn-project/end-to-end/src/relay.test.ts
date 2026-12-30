@@ -1,16 +1,20 @@
 import { OutboxAbi } from '@aztec-foundation/l1-artifacts';
 import { BatchCall } from '@aztec-labs/aztec.js/contracts';
+import { getPublicEvents } from '@aztec-labs/aztec.js/events';
 import { Fr } from '@aztec-labs/aztec.js/fields';
 import { EthAddress } from '@aztec-labs/foundation/eth-address';
 import { retryUntil } from '@aztec-labs/foundation/retry';
 import { sleep } from '@aztec-labs/foundation/sleep';
 
 import { MockSweeperAbi, RelayExecutorAbi, RelayVaultAbi } from '@aztec-relay/l1-contracts';
+import { RelayLedgerContract } from '@aztec-relay/noir-contracts.js/RelayLedger';
 import {
   RELAY_ARGS_SIZES,
   type RelayRequestParams,
+  type RelayRequestedEvent,
   computeRequestId,
   feeAssetToEth,
+  fromRelayRequestedEvent,
   gasPayment,
   lastDeadline,
   maxCost,
@@ -168,13 +172,21 @@ describe('relay', () => {
   const warpNearRefund = ({ request }: Pick<SentRequest, 'request'>) =>
     t.warpL1To(lastDeadline(request) + CLAIM_WINDOW - 1800n);
 
-  const refund = async (sent: SentRequest) =>
-    ({
+  const refund = async ({ receipt: { txHash } }: SentRequest) => {
+    const { events } = await getPublicEvents<RelayRequestedEvent>(
+      t.context.aztecNode,
+      RelayLedgerContract.events.RelayRequested,
+      { contractAddress: t.ledger.address, txHash },
+    );
+    expect(events).toHaveLength(1);
+    const request = fromRelayRequestedEvent(events[0].event);
+    return {
       address: t.vault,
       abi: [...RelayVaultAbi, ...OutboxAbi],
       functionName: 'refund',
-      args: [sent.request, await t.outboxWitness(sent.receipt.txHash, sent.id)],
-    }) as const;
+      args: [request, await t.outboxWitness(txHash, computeRequestId(request))],
+    } as const;
+  };
 
   it('sweep', async () => {
     relayer = t.startRelayer();
@@ -747,7 +759,7 @@ describe('relay', () => {
     const remainder = await t.remainder();
 
     // No relayer runs.
-    const sent = await t.requestRelay(await sweepParams());
+    const sent = await t.requestRelay(await sweepParams({ preconditionMessage: randomField() }));
     expect(await t.ledgerBalance()).toEqual(balance - maxCost(sent.request));
     await t.prove(sent.receipt);
 

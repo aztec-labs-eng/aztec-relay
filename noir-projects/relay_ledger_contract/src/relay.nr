@@ -11,7 +11,7 @@ global PRECONDITION_OVERHEAD_GAS: u128 = 12_700;
 global OVERHEAD_GAS_PER_ARGS_BYTE: u128 = 17;
 global FLOOR_GAS_PER_ARGS_BYTE: u128 = 40;
 
-// The arguments of a request other than `args`, in the order that a relayer reads them from the tx.
+// The arguments of a request other than `args`.
 #[derive(Deserialize, Serialize)]
 pub struct RelayParams {
     pub target: EthAddress,
@@ -32,7 +32,7 @@ pub struct RelayParams {
     pub salt: Field,
 }
 
-#[derive(Serialize)]
+#[derive(Deserialize, Serialize)]
 pub struct RelayRequest {
     pub app: AztecAddress,
     pub target: EthAddress,

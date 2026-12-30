@@ -4,13 +4,13 @@ import { FieldReader } from '@aztec-labs/foundation/serialize';
 import type { FunctionSelector } from '@aztec-labs/stdlib/abi';
 import { type Tx, TxHash } from '@aztec-labs/stdlib/tx';
 
-import { type Address, type Hex, bytesToHex, hexToBytes, size } from 'viem';
+import { type Address, type Hex, bytesToHex, hexToBytes, size, toHex } from 'viem';
 
 import { RELAY_ARGS_SIZES, type RelayArgsSize, packArgs, unpackArgs } from './args.js';
 import { type RelayRequest, computeArgsHash } from './request.js';
 
-const DEBIT_FIELDS = 2;
-const RELAY_PAYLOAD_FIELDS = 16;
+const DEBIT_FIELDS = 15;
+const PRECONDITION_FIELDS = 4;
 
 export interface RelayRequestParams {
   target: Address;
@@ -31,6 +31,44 @@ export interface RelayRequestParams {
 export interface DecodedRequest {
   app: AztecAddress;
   params: RelayRequestParams;
+}
+
+export interface RelayRequestedEvent {
+  request: {
+    app: AztecAddress;
+    target: EthAddress;
+    selector: bigint;
+    args_hash: bigint;
+    args_len: bigint;
+    has_precondition: boolean;
+    gas_limit: bigint;
+    max_aztec_per_gas: bigint;
+    max_priority_aztec_per_gas: bigint;
+    relay_tip: bigint;
+    deadline: bigint;
+    latency_tip: bigint;
+    latency_deadline: bigint;
+    salt: bigint;
+  };
+}
+
+export function fromRelayRequestedEvent({ request }: RelayRequestedEvent): RelayRequest {
+  return {
+    app: request.app.toString(),
+    target: request.target.toString(),
+    selector: Number(request.selector),
+    argsHash: toHex(request.args_hash, { size: 32 }),
+    argsLen: Number(request.args_len),
+    hasPrecondition: request.has_precondition,
+    gasLimit: request.gas_limit,
+    maxAztecPerGas: request.max_aztec_per_gas,
+    maxPriorityAztecPerGas: request.max_priority_aztec_per_gas,
+    relayTip: request.relay_tip,
+    deadline: request.deadline,
+    latencyTip: request.latency_tip,
+    latencyDeadline: request.latency_deadline,
+    salt: toHex(request.salt, { size: 32 }),
+  };
 }
 
 export function toRelayRequest(app: AztecAddress, params: RelayRequestParams): RelayRequest {
@@ -94,8 +132,8 @@ function readOption<T>(reader: FieldReader, map: (value: Fr) => T): T | undefine
 export function decodeRelayRequests(tx: Tx, ledger: AztecAddress, debitSelector: FunctionSelector): DecodedRequest[] {
   const requests: DecodedRequest[] = [];
   for (const { request, calldata: values } of tx.getPublicCallRequestsWithCalldata()) {
-    // The size of a request's arguments is what the call carries after the selector, the debit and the payload.
-    const size = values.length - 1 - DEBIT_FIELDS - RELAY_PAYLOAD_FIELDS;
+    // The size of a request's arguments is what the call carries after the selector, the debit and the precondition.
+    const size = values.length - 1 - DEBIT_FIELDS - PRECONDITION_FIELDS;
     if (
       !request.contractAddress.equals(ledger) ||
       !request.msgSender.equals(ledger) ||
@@ -107,13 +145,11 @@ export function decodeRelayRequests(tx: Tx, ledger: AztecAddress, debitSelector:
     try {
       const reader = new FieldReader(values, 1);
       const app = AztecAddress.fromFieldUnsafe(reader.readField());
-      reader.skip(1);
       const target = EthAddress.fromField(reader.readField()).toString();
       const selector = reader.readU32();
       const argsHash = reader.readField().toString();
       const argsLen = reader.readU32();
-      const preconditionMessage = readOption(reader, message => message.toString());
-      const preconditionMessageTx = readOption(reader, TxHash.fromField);
+      reader.skip(1);
       const gasLimit = reader.readField().toBigInt();
       const maxAztecPerGas = reader.readField().toBigInt();
       const maxPriorityAztecPerGas = reader.readField().toBigInt();
@@ -122,6 +158,9 @@ export function decodeRelayRequests(tx: Tx, ledger: AztecAddress, debitSelector:
       const latencyTip = reader.readField().toBigInt();
       const latencyDeadline = reader.readField().toBigInt();
       const salt = reader.readField().toString();
+      reader.skip(1);
+      const preconditionMessage = readOption(reader, message => message.toString());
+      const preconditionMessageTx = readOption(reader, TxHash.fromField);
       const args = bytesToHex(unpackArgs(reader.readFieldArray(size), argsLen));
       // The ledger takes the args hash from the app and does not check it.
       if (computeArgsHash(args) !== argsHash) {

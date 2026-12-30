@@ -15,7 +15,9 @@ pub contract RelayLedger {
     };
 
     #[event]
-    struct RelayRequested {}
+    struct RelayRequested {
+        request: RelayRequest,
+    }
 
     #[storage]
     struct Storage<Context> {
@@ -86,10 +88,10 @@ pub contract RelayLedger {
 
     #[external("public")]
     #[only_self]
-    fn _request_relay(app: AztecAddress, max_cost: u128) {
-        let balance = self.storage.balances.at(app);
+    fn _request_relay(request: RelayRequest, max_cost: u128) {
+        let balance = self.storage.balances.at(request.app);
         balance.write(balance.read() - max_cost);
-        self.emit(RelayRequested {});
+        self.emit(RelayRequested { request });
     }
 
     #[external("public")]
@@ -127,10 +129,12 @@ pub contract RelayLedger {
         context.push_nullifier_unsafe(request_id);
         context.message_portal(vault(ledger), request_id);
 
-        // Free DA hack: Append the params and `args` to the debit's arguments while `_request_relay` doesn't read them
-        // (no extra args hashing) and have the relayers read the data from the tx object.
-        let debit = RelayLedger::at(ledger)._request_relay(request.app, request.max_cost());
-        context.call_public_function(ledger, debit.selector, debit.args.concat(params.serialize()).concat(args), false);
+        // Free DA hack: Append the precondition and `args` to the debit's arguments while `_request_relay` doesn't read
+        // them (no extra args hashing) and have the relayers read the data from the tx object.
+        let debit = RelayLedger::at(ledger)._request_relay(request, request.max_cost());
+        // The other params are already in `request` that gets emitted as a real public event.
+        let precondition = params.precondition_message.serialize().concat(params.precondition_message_tx.serialize());
+        context.call_public_function(ledger, debit.selector, debit.args.concat(precondition).concat(args), false);
         request_id
     }
 

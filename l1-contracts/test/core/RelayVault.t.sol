@@ -11,7 +11,7 @@ import {IRelayExecutor} from "@core/interfaces/IRelayExecutor.sol";
 import {IRelayVault} from "@core/interfaces/IRelayVault.sol";
 import {ProofTimestamper} from "@core/ProofTimestamper.sol";
 import {RelayExecutor} from "@core/RelayExecutor.sol";
-import {Claim, OutboxWitness, RelayCall, RelayLib, RelayRequest} from "@core/RelayLib.sol";
+import {OutboxWitness, ProvenRequest, RelayCall, RelayLib, RelayRequest} from "@core/RelayLib.sol";
 import {RelayVault} from "@core/RelayVault.sol";
 import {ERC20} from "@oz/token/ERC20/ERC20.sol";
 import {Test} from "forge-std/Test.sol";
@@ -30,6 +30,7 @@ contract NoopTarget {
 
 contract RelayVaultTest is Test {
   bytes32 internal constant APP = bytes32(uint256(1));
+  bytes32 internal constant OTHER_APP = bytes32(uint256(2));
   uint256 internal constant EPOCH = 2;
   uint256 internal constant FIRST_CHECKPOINT = 65;
   uint256 internal constant CHECKPOINT = FIRST_CHECKPOINT + 3;
@@ -136,8 +137,8 @@ contract RelayVaultTest is Test {
     vm.prank(relayer);
     executor.execute(relayCall);
     (, uint96 gasPayment) = executor.receipts(Hash.sha256ToField(abi.encode(relayCall.request)));
-    Claim[] memory claims = new Claim[](1);
-    claims[0] = Claim(relayCall.request, witness);
+    ProvenRequest[] memory claims = new ProvenRequest[](1);
+    claims[0] = ProvenRequest(relayCall.request, witness);
 
     vm.startPrank(makeAddr("other relayer"));
     vm.expectRevert(IRelayExecutor.AlreadyExecuted.selector);
@@ -163,18 +164,51 @@ contract RelayVaultTest is Test {
   function test_aRefundPaysAnEarnedLatencyTipToTheFirstProver() public {
     _prove();
     vm.warp(relayCall.request.deadline + 1);
-    vault.refund(relayCall.request, witness);
+    assertEq(_refund(), relayCall.request.relayTip);
+    assertEq(token.balanceOf(relayer), relayCall.request.relayTip);
     assertEq(token.balanceOf(prover), LATENCY_TIP);
-    assertEq(vault.remainders(APP), 179_844e12 + relayCall.request.relayTip);
+    assertEq(vault.remainders(APP), 179_844e12);
   }
 
-  function test_aRefundByTheFirstProverPaysItTheLatencyTip() public {
+  function test_aRefundByTheFirstProverPaysItBothTips() public {
+    vm.mockCall(rollup, abi.encodeWithSelector(IRollup.getFirstProvenBy.selector, CHECKPOINT), abi.encode(relayer));
     _prove();
     vm.warp(relayCall.request.deadline + 1);
-    vm.prank(prover);
-    vault.refund(relayCall.request, witness);
-    assertEq(token.balanceOf(prover), LATENCY_TIP);
-    assertEq(vault.remainders(APP), _maxGasPayment() + relayCall.request.relayTip);
+    assertEq(_refund(), relayCall.request.relayTip + LATENCY_TIP);
+    assertEq(token.balanceOf(relayer), relayCall.request.relayTip + LATENCY_TIP);
+    assertEq(vault.remainders(APP), _maxGasPayment());
+  }
+
+  function test_aBatchOfRefundsPaysEveryRelayTip() public {
+    ProvenRequest[] memory refunds = new ProvenRequest[](2);
+    refunds[0] = ProvenRequest(relayCall.request, witness);
+    relayCall.request.app = OTHER_APP;
+    relayCall.request.relayTip = 3e18;
+    relayCall.request.latencyTip = 0;
+    refunds[1] = ProvenRequest(relayCall.request, witness);
+
+    vm.warp(relayCall.request.deadline + 1);
+    vm.expectEmit(address(vault));
+    emit IRelayVault.Refunded(
+      Hash.sha256ToField(abi.encode(refunds[0].request)), relayer, 1e18, _maxGasPayment() + LATENCY_TIP
+    );
+    vm.expectEmit(address(vault));
+    emit IRelayVault.Refunded(Hash.sha256ToField(abi.encode(refunds[1].request)), relayer, 3e18, _maxGasPayment());
+    vm.prank(relayer);
+    assertEq(vault.refund(refunds), 4e18);
+    assertEq(token.balanceOf(relayer), 4e18);
+    assertEq(vault.remainders(APP), _maxGasPayment() + LATENCY_TIP);
+    assertEq(vault.remainders(OTHER_APP), _maxGasPayment());
+  }
+
+  function test_aBatchWithARequestThatIsNotDueIsNotRefunded() public {
+    ProvenRequest[] memory refunds = new ProvenRequest[](2);
+    refunds[0] = ProvenRequest(relayCall.request, witness);
+    vm.warp(relayCall.request.deadline + 1);
+    relayCall.request.deadline = uint64(block.timestamp);
+    refunds[1] = ProvenRequest(relayCall.request, witness);
+    vm.expectRevert(abi.encodeWithSelector(IRelayVault.RefundTooEarly.selector, 1));
+    vault.refund(refunds);
   }
 
   function test_namesTheFirstProverOnlyForAnEarnedLatencyTip() public {
@@ -215,23 +249,27 @@ contract RelayVaultTest is Test {
   function test_aRequestThatNeverRanIsRefundedRightAfterItsLastDeadline() public {
     relayCall.request.latencyDeadline = relayCall.request.deadline + 100;
     vm.warp(relayCall.request.latencyDeadline);
-    vm.expectRevert(IRelayVault.RefundTooEarly.selector);
-    vault.refund(relayCall.request, witness);
+    vm.expectRevert(abi.encodeWithSelector(IRelayVault.RefundTooEarly.selector, 0));
+    _refund();
 
     vm.warp(relayCall.request.latencyDeadline + 1);
-    vault.refund(relayCall.request, witness);
-    assertEq(vault.remainders(APP), _maxGasPayment() + relayCall.request.relayTip + LATENCY_TIP);
+    _refund();
+    assertEq(token.balanceOf(relayer), relayCall.request.relayTip);
+    assertEq(vault.remainders(APP), _maxGasPayment() + LATENCY_TIP);
   }
 
   function test_aRequestThatRanIsRefundedOnlyAfterTheClaimWindow() public {
+    vm.fee(1 gwei);
+    vm.txGasPrice(1 gwei);
     _execute();
     vm.warp(relayCall.request.deadline + vault.CLAIM_WINDOW());
-    vm.expectRevert(IRelayVault.RefundTooEarly.selector);
-    vault.refund(relayCall.request, witness);
+    vm.expectRevert(abi.encodeWithSelector(IRelayVault.RefundTooEarly.selector, 0));
+    _refund();
 
     vm.warp(relayCall.request.deadline + vault.CLAIM_WINDOW() + 1);
-    vault.refund(relayCall.request, witness);
-    assertEq(vault.remainders(APP), _maxGasPayment() + relayCall.request.relayTip + LATENCY_TIP);
+    _refund();
+    assertEq(token.balanceOf(relayer), relayCall.request.relayTip);
+    assertEq(vault.remainders(APP), _maxGasPayment() + LATENCY_TIP);
   }
 
   function _prove() internal {
@@ -256,10 +294,17 @@ contract RelayVaultTest is Test {
   }
 
   function _claim() internal returns (uint256) {
-    Claim[] memory claims = new Claim[](1);
-    claims[0] = Claim(relayCall.request, witness);
+    ProvenRequest[] memory claims = new ProvenRequest[](1);
+    claims[0] = ProvenRequest(relayCall.request, witness);
     vm.prank(relayer);
     return vault.claim(claims);
+  }
+
+  function _refund() internal returns (uint256) {
+    ProvenRequest[] memory refunds = new ProvenRequest[](1);
+    refunds[0] = ProvenRequest(relayCall.request, witness);
+    vm.prank(relayer);
+    return vault.refund(refunds);
   }
 
   function maxGasPayment(RelayRequest calldata _request) external pure returns (uint256) {

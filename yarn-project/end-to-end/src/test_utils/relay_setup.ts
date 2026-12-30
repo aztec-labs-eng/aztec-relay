@@ -395,6 +395,20 @@ export class RelaySetup {
     await waitForProven(this.context.aztecNode, receipt, { provenTimeout: 60 });
   }
 
+  async finalize(): Promise<void> {
+    const { aztecNode } = this.context;
+    const proven = await aztecNode.getBlockNumber('proven');
+    await retryUntil(
+      async () => {
+        await this.mineL1Block();
+        return (await aztecNode.getBlockNumber('finalized')) >= proven;
+      },
+      'proven blocks finalized',
+      60,
+      0.5,
+    );
+  }
+
   async proveAs(prover: Address): Promise<void> {
     const { aztecNode, aztecNodeService, ethCheatCodes, deployL1ContractsValues } = this.context;
     const checkpoint = (await aztecNode.getChainTips()).checkpointed.checkpoint.number;

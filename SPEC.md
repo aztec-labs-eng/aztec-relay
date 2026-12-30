@@ -30,7 +30,7 @@ A request names one L1 call and caps what the app pays for it.
 | `relayTip` | The AZTEC that the relayer gets on top of the gas payment. |
 | `deadline` | The L1 timestamp after which the call cannot run. Can be at most a day in the future. |
 | `latencyTip` | The AZTEC that the first prover of the request's checkpoint gets. Zero offers none. See [Latency tips](#latency-tips). |
-| `latencyDeadline` | The L1 timestamp by which that proof must land. |
+| `latencyDeadline` | The L1 timestamp by which that proof must land. Can be at most a day in the future. |
 | `salt` | Tells apart two requests that are otherwise equal. |
 
 The request id is `sha256ToField(abi.encode(request))`, with the fields in this order. The ledger nullifies the id,
@@ -70,12 +70,12 @@ is not in the figure. The dashed edge is the payment to the relayer.
    batch of requests. For each, the vault consumes the message and checks that the request's receipt names the caller.
    It pays the relayer in one transfer. It adds each app's change to the app's remainder, a balance that the vault
    keeps for the app.
-5. **Refund.** If nobody claims a request, anyone can call `refund` on the vault. A request that never ran can be
-   refunded right after its last deadline, the later of `deadline` and, with a latency tip, `latencyDeadline`, because
-   it cannot run any more. One that ran can be refunded a claim window of one day later. The vault consumes the
-   message, pays a latency tip that a prover earned, and adds the rest of the request's maximum cost to the app's
-   remainder. The window must be long enough for a proof to cover the request, so that a relayer that executes just
-   before the deadline can still claim.
+5. **Refund.** If nobody claims a request, anyone can call `refund` on the vault, with a batch of requests. A request
+   that never ran can be refunded right after its last deadline, the later of `deadline` and, with a latency tip,
+   `latencyDeadline`, because it cannot run any more. One that ran can be refunded a claim window of one day later. The
+   vault consumes the message, pays `relayTip` to the caller and a latency tip to the prover that earned it, and adds
+   the rest of the request's maximum cost to the app's remainder. The window must be long enough for a proof to cover
+   the request, so that a relayer that executes just before the deadline can still claim.
 6. **Remainder.** Anyone can call `pushRemainder`, which sends an app's remainder to the ledger as another credit
    message. The app cannot withdraw on L1, because L1 cannot tell who controls an L2 app. The ledger has no
    withdrawal either, so an app's balance can only pay for relay requests.
@@ -136,7 +136,8 @@ whole `execute` transaction:
 Per unit of gas, the app pays the base fee plus the priority fee that the relayer paid, up to
 `maxPriorityAztecPerGas` and `maxAztecPerGas`, at the rollup's ETH price of AZTEC.
 
-The relayer gets the gas payment plus `relayTip`, which pays for its claim and an extra profit for the relayer.
+The relayer gets the gas payment plus `relayTip`, which pays for its claim and an extra profit for the relayer. If the
+request is refunded instead, `relayTip` goes to whoever sends the refund.
 The latency tip goes to the prover that earned it. The rest of what the ledger debited goes to the app's remainder.
 
 ### Estimating the relay tip
@@ -161,7 +162,10 @@ cover its claim and the minimum profit that its operator sets.
 A relayer sends no transaction above 2^24 gas, so that `gasleft()` sees all the gas a call spends (EIP-8037). A
 request whose `gasLimit` does not fit in such a transaction is never relayed.
 
-There will be multiple relayers in competition with each other. Hence we do not need to worry about relaying liveness, and a relayer can treat each relay request it has not run as an ephemeral piece of data. Once it runs a request, only it can claim the payment, so it keeps the request until the claim.
+There will be multiple relayers in competition with each other. Hence we do not need to worry about relaying liveness. A
+relayer keeps each request that it sees until the request is claimed or refunded, or until a week after its last
+deadline. It refunds a request when L1 gas is cheap, as it does with claims, if `relayTip` covers the refund and its
+minimum profit.
 
 ## Possible future redesign
 

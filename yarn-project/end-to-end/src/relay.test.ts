@@ -173,8 +173,17 @@ describe('relay', () => {
       address: t.vault,
       abi: [...RelayVaultAbi, ...OutboxAbi],
       functionName: 'refund',
-      args: [sent.request, await t.outboxWitness(sent.receipt.txHash, sent.id)],
+      args: [[{ request: sent.request, outbox: await t.outboxWitness(sent.receipt.txHash, sent.id) }]],
     }) as const;
+
+  const refunded = (entries: SentRequest[]) =>
+    t.l1.getContractEvents({
+      address: t.vault,
+      abi: RelayVaultAbi,
+      eventName: 'Refunded',
+      args: { requestId: entries.map(({ id }) => id) },
+      fromBlock: 0n,
+    });
 
   it('sweep', async () => {
     relayer = t.startRelayer();
@@ -412,8 +421,9 @@ describe('relay', () => {
     await retryUntil(() => isSwept(sent.params), 'request executed', 60, 0.5);
     await relayer.stop();
 
-    // The request is now in a proven block, so the scan cannot find it, and the claim can only come from the file.
+    // The request is now in a finalized block, so the scan cannot find it, and the claim can only come from the file.
     await t.prove(sent.receipt);
+    await t.finalize();
     await warpNearRefund(sent);
     relayer = t.startRelayer({ statePath });
     await retryUntil(() => isClaimed(sent), 'claimed', 60, 0.5);
@@ -428,6 +438,28 @@ describe('relay', () => {
     expect(executed).toHaveLength(1);
   });
 
+  it('claims its own run after losing its state file', async () => {
+    const { baseFeePerGas } = await t.l1.getBlock();
+    relayer = t.startRelayer();
+    const sent = await t.requestRelay(await sweepParams());
+    await retryUntil(() => isSwept(sent.params), 'request executed', 60, 0.5);
+    await relayer.stop();
+    await t.prove(sent.receipt);
+    expect(await t.context.aztecNode.getBlockNumber('finalized')).toBeLessThan(sent.receipt.blockNumber!);
+
+    const statePath = t.newStatePath();
+    relayer = t.startRelayer({ statePath });
+    const isStored = () => loadState(statePath).some(({ request }) => computeRequestId(request) === sent.id);
+    await retryUntil(() => Promise.resolve(isStored()), 'request found again', 60, 0.5);
+    try {
+      await t.warpL1To(lastDeadline(sent.request) + 1n);
+      await t.setNextL1BaseFee(1n);
+      await retryUntil(() => isClaimed(sent), 'claimed', 60, 0.5);
+    } finally {
+      await t.setNextL1BaseFee(baseFeePerGas!);
+    }
+  });
+
   it('stop in flight', async () => {
     // The endpoint holds the `execute` tx, and the relayer stops while it waits for the tx.
     const statePath = t.newStatePath();
@@ -435,7 +467,7 @@ describe('relay', () => {
     const endpoint = custom({
       request: ({ params: [raw] }: { params: [Hex] }) => {
         const hash = keccak256(raw);
-        held = { raw, recorded: loadState(statePath).executed.some(({ l1TxHash }) => l1TxHash === hash) };
+        held = { raw, recorded: loadState(statePath).some(({ l1TxHash }) => l1TxHash === hash) };
         return Promise.resolve(hash);
       },
     });
@@ -663,7 +695,7 @@ describe('relay', () => {
     await t.warpL1To(sent.request.deadline + 1n);
     await t.sendL1(await t.l1.writeContract(await refund(sent)));
     expect(await t.aztecBalance(prover)).toEqual(proverBalance + LATENCY_TIP);
-    expect(await t.remainder()).toEqual(remainder + maxGasPayment(sent.request) + RELAY_TIP);
+    expect(await t.remainder()).toEqual(remainder + maxGasPayment(sent.request));
     await expect(t.l1.simulateContract(await refund(sent))).rejects.toThrow(/Outbox__AlreadyNullified/);
   });
 
@@ -677,7 +709,7 @@ describe('relay', () => {
     const remainder = await t.remainder();
     await t.warpL1To(sent.request.deadline + 1n);
     await t.sendL1(await t.l1.writeContract(await refund(sent)));
-    expect(await t.remainder()).toEqual(remainder + maxCost(sent.request));
+    expect(await t.remainder()).toEqual(remainder + maxGasPayment(sent.request) + LATENCY_TIP);
   });
 
   it('unprofitable latency tip', async () => {
@@ -701,7 +733,8 @@ describe('relay', () => {
     expect(started).toHaveLength(1);
   });
 
-  it('refunds a latency tip that no relayer can claim', async () => {
+  it('refunds a request that cannot run to collect its latency tip', async () => {
+    const { baseFeePerGas } = await t.l1.getBlock();
     const amount = await t.proofLatencyTip();
     await t.deposit(amount);
     await t.proveAs(t.l1.account.address);
@@ -726,7 +759,7 @@ describe('relay', () => {
     await t.timestampProvenTip();
 
     const remainder = await t.remainder();
-    await t.warpL1To(lastDeadline(sent.request) + CLAIM_WINDOW + 1n);
+    await t.warpL1To(lastDeadline(sent.request) + 1n);
     const tipPaid = async () => {
       const [paid] = await t.l1.getContractEvents({
         address: t.vault,
@@ -737,9 +770,103 @@ describe('relay', () => {
       });
       return paid;
     };
-    const { args } = await retryUntil(tipPaid, 'latency tip refunded', 60, 0.5);
-    expect(args.amount).toEqual(amount);
-    expect(await t.remainder()).toEqual(remainder + maxGasPayment(sent.request));
+    try {
+      await t.setNextL1BaseFee(1n);
+      const { args } = await retryUntil(tipPaid, 'latency tip refunded', 60, 0.5);
+      expect(args.amount).toEqual(amount);
+      expect(await t.remainder()).toEqual(remainder + maxGasPayment(sent.request));
+    } finally {
+      await t.setNextL1BaseFee(baseFeePerGas!);
+    }
+  });
+
+  it('refunds unclaimed requests in one batch when L1 gas is cheap', async () => {
+    const { baseFeePerGas } = await t.l1.getBlock();
+    await t.proveAs(t.l1.account.address);
+    await t.finalize();
+    const statePath = t.newStatePath();
+    relayer = t.startRelayer({ statePath });
+    const params: RelayRequestParams[] = [];
+    for (let i = 0; i < 4; i++) {
+      params.push(await sweepParams({ maxPriorityAztecPerGas: 0n }));
+    }
+    await t.deposit(params.reduce((sum, p) => sum + maxCost(toRelayRequest(t.app, p)), 0n));
+    const sent: SentRequest[] = [];
+    for (const p of params) {
+      sent.push(await t.requestRelay(p));
+    }
+    const [ran, refundedByHand, ...neverRan] = sent;
+    await t.sendL1(await t.l1.writeContract(execute(ran)));
+    await retryUntil(() => Promise.resolve(loadState(statePath).length === sent.length), 'requests stored', 60, 0.5);
+    await relayer.stop();
+
+    try {
+      await t.prove(sent.at(-1)!.receipt);
+      await t.warpL1To(lastDeadline(sent.at(-1)!.request) + 1n);
+      await t.sendL1(await t.l1.writeContract(await refund(refundedByHand)));
+      await t.setNextL1BaseFee(ABOVE_CLAIM_BASE_FEE);
+      const relayerBalance = await t.aztecBalance(t.relayerAddress);
+      const remainder = await t.remainder();
+      relayer = t.startRelayer({ statePath });
+      await sleep(3000);
+      expect(await refunded(neverRan)).toEqual([]);
+
+      await t.setNextL1BaseFee(1n);
+      await retryUntil(async () => (await refunded(neverRan)).length === neverRan.length, 'refunded', 60, 0.5);
+      const batch = await refunded(neverRan);
+      expect(batch.map(({ transactionHash }) => transactionHash)).toEqual(Array(2).fill(batch[0].transactionHash));
+      expect(batch.map(({ args }) => args)).toEqual(
+        neverRan.map(({ id, request }) => ({
+          requestId: id,
+          refunder: t.relayerAddress,
+          payment: RELAY_TIP,
+          remainder: maxGasPayment(request),
+        })),
+      );
+      expect(await t.aztecBalance(t.relayerAddress)).toEqual(relayerBalance + 2n * RELAY_TIP);
+      expect(await t.remainder()).toEqual(
+        remainder + neverRan.reduce((sum, { request }) => sum + maxGasPayment(request), 0n),
+      );
+      expect(await refunded([ran])).toEqual([]);
+
+      await t.proveAs(t.l1.account.address);
+      await t.warpL1To(lastDeadline(ran.request) + CLAIM_WINDOW + 1n);
+      await t.setNextL1BaseFee(1n);
+      await retryUntil(async () => (await refunded([ran])).length === 1, 'refunded after the claim window', 60, 0.5);
+      expect(await t.aztecBalance(t.relayerAddress)).toEqual(relayerBalance + 3n * RELAY_TIP);
+      await retryUntil(() => Promise.resolve(loadState(statePath).length === 0), 'records deleted', 60, 0.5);
+    } finally {
+      await t.setNextL1BaseFee(baseFeePerGas!);
+    }
+  });
+
+  it('does not refund a request whose tip leaves less than the minimum profit', async () => {
+    const { baseFeePerGas } = await t.l1.getBlock();
+    await t.proveAs(t.l1.account.address);
+    const params = [
+      await sweepParams({ maxPriorityAztecPerGas: 0n, relayTip: RELAY_TIP / 2n }),
+      await sweepParams({ maxPriorityAztecPerGas: 0n, relayTip: 2n * RELAY_TIP }),
+    ];
+    await t.deposit(params.reduce((sum, p) => sum + maxCost(toRelayRequest(t.app, p)), 0n));
+    const statePath = t.newStatePath();
+    relayer = t.startRelayer({ statePath, minRelayProfit: feeAssetToEth(RELAY_TIP, await t.ethPerFeeAsset()) });
+    const short = await t.requestRelay(params[0]);
+    const paying = await t.requestRelay(params[1]);
+    await t.prove(paying.receipt);
+    try {
+      await t.warpL1To(lastDeadline(paying.request) + 1n);
+      await t.setNextL1BaseFee(1n);
+      await retryUntil(async () => (await refunded([paying])).length === 1, 'paying request refunded', 60, 0.5);
+      await sleep(3000);
+      expect(await refunded([short])).toEqual([]);
+
+      await relayer.stop();
+      relayer = t.startRelayer({ statePath });
+      await t.setNextL1BaseFee(1n);
+      await retryUntil(async () => (await refunded([short])).length === 1, 'short request refunded', 60, 0.5);
+    } finally {
+      await t.setNextL1BaseFee(baseFeePerGas!);
+    }
   });
 
   it('refund', async () => {
@@ -753,8 +880,10 @@ describe('relay', () => {
 
     await expect(t.l1.simulateContract(await refund(sent))).rejects.toThrow(/RefundTooEarly/);
     await t.warpL1To(sent.request.deadline + 1n);
+    const refunderBalance = await t.aztecBalance(t.l1.account.address);
     await t.sendL1(await t.l1.writeContract(await refund(sent)));
-    expect(await t.remainder()).toEqual(remainder + maxCost(sent.request));
+    expect(await t.aztecBalance(t.l1.account.address)).toEqual(refunderBalance + RELAY_TIP);
+    expect(await t.remainder()).toEqual(remainder + maxGasPayment(sent.request));
 
     const pushed = await t.sendL1(
       await t.l1.writeContract({
@@ -766,7 +895,7 @@ describe('relay', () => {
     );
     await t.credit(pushed);
     expect(await t.remainder()).toEqual(1n);
-    expect(await t.ledgerBalance()).toEqual(balance + remainder - 1n);
+    expect(await t.ledgerBalance()).toEqual(balance + remainder - RELAY_TIP - 1n);
     expect(await isSwept(sent.params)).toBe(false);
   });
 
@@ -811,17 +940,22 @@ describe('relay', () => {
   });
 
   // Last: the warp can prune the unproven chain.
-  it('unproven past the claim window', async () => {
+  it('drops a request a week after its last deadline', async () => {
     const statePath = t.newStatePath();
     relayer = t.startRelayer({ statePath });
     const sent = await t.requestRelay(await sweepParams());
+    const isStored = () => loadState(statePath).some(({ request }) => computeRequestId(request) === sent.id);
     await retryUntil(() => isSwept(sent.params), 'request executed', 60, 0.5);
-    // The relayer can also run an unproven request of an earlier test.
-    expect(loadState(statePath).executed.map(({ request }) => computeRequestId(request))).toContain(sent.id);
+    expect(isStored()).toBe(true);
 
     // The warp's L1 block comes with an empty checkpoint, which fails on an unproven chain, so the test mines it.
     await t.warpL1To(sent.request.deadline + CLAIM_WINDOW + 1n);
     await t.mineL1Block();
-    await retryUntil(() => Promise.resolve(loadState(statePath).executed.length === 0), 'record deleted', 60, 0.5);
+    await sleep(3000);
+    expect(isStored()).toBe(true);
+
+    await t.warpL1To(sent.request.deadline + 7n * 86_400n + 1n);
+    await t.mineL1Block();
+    await retryUntil(() => Promise.resolve(!isStored()), 'record deleted', 60, 0.5);
   });
 });

@@ -103,9 +103,10 @@ pub contract RelayLedger {
     fn request_relay<let N: u32>(context: &mut PrivateContext, params: RelayParams, args: [Field; N]) -> Field {
         // An L1 `address` cannot hold more than 160 bits, so a larger target would give an id that L1 cannot rebuild.
         params.target.validate();
-        // The deadline is at most a day away.
+        // The deadlines are at most a day away.
         let now = context.get_anchor_block_header().timestamp();
         assert(params.deadline <= now + MAX_TX_LIFETIME, "Deadline too far in the future");
+        assert(params.latency_deadline <= now + MAX_TX_LIFETIME, "Latency deadline too far in the future");
         let ledger = context.this_address();
         let request = RelayRequest {
             app: context.maybe_msg_sender().unwrap(),

@@ -1,7 +1,8 @@
 # relayer
 
 The relayer watches the `RelayLedger` on Aztec for relay requests, runs on L1 the ones that pay for their cost, and
-claims the payment from the `RelayVault`. [SPEC.md](../../SPEC.md) describes the protocol.
+claims the payment from the `RelayVault`. It also refunds the requests that nobody claims. [SPEC.md](../../SPEC.md)
+describes the protocol.
 
 ## Run
 
@@ -22,7 +23,7 @@ yarn workspace @aztec-relay/relayer start
 | `RELAY_VAULT`                 | The `RelayVault` address on L1.                                                                              |
 | `RELAYER_STATE_PATH`          | Path to a JSON file storing the relayer state.                                                               |
 | `FLASHBOTS_BLOCK_RANGE`       | Optional, mainnet only: how many blocks Flashbots Protect tries a transaction before it drops it. Default 5. |
-| `MIN_RELAY_PROFIT`            | Optional: the least a request's relay tip must leave after the claim, in wei of ETH. Default 0.              |
+| `MIN_RELAY_PROFIT`            | Optional: the least a request's relay tip must leave after the claim or refund, in wei of ETH. Default 0.    |
 | `PROVER_NODE_ADMIN_URL`       | Optional: a prover node's admin RPC. It enables latency tips, see below.                                     |
 | `PROVER_NODE_API_KEY`         | Optional: its API key.                                                                                       |
 | `PROVING_COST_PER_CHECKPOINT` | With a prover node: the off-chain cost of proving one checkpoint, in AZTEC wei.                              |
@@ -54,6 +55,12 @@ relayer's profit, and the relayer requires at least `MIN_RELAY_PROFIT` of it. A 
 `L1_RPC_URL` must serve `eth_feeHistory` as far back as 7 × 1,024 blocks, in calls of 1,024 blocks.
 Without it, the relayer runs no request.
 
+## Refunds
+
+The relayer keeps every request it sees in `RELAYER_STATE_PATH` until it is claimed or refunded, or until a week after
+its last deadline. Once a request can be refunded, the relayer refunds it for its relay tip, under the same gas price
+rule and minimum profit as a claim.
+
 ## Sanctions screening
 
 Just before the relayer sends a request's L1 transaction, it simulates it and checks the request's target, every
@@ -78,10 +85,10 @@ these requests wait and the others run. Setting only one of the two is an error.
 A relay request can carry a latency tip, which the vault pays to the first prover of its checkpoint if the proof lands by
 `latencyDeadline`. The tip comes with the request's claim or refund. With a prover node, the relayer starts a partial
 epoch proof once the tips it covers pay for its gas and `PROVING_COST_PER_CHECKPOINT`. It skips a tip with less than
-`PROVING_SECONDS` to its deadline, or one that does not pay for a refund. It runs one proof at a time, at most one per
-`PROVING_SECONDS`. It keeps the tips its proofs cover in `RELAYER_STATE_PATH`, and refunds a request whose tip it
-earned once the claim window has passed without a claim. It runs such a request itself only if the payment without
-the tip covers the run's cost, less the refund that the run saves.
+`PROVING_SECONDS` to its deadline, or one that does not pay for a refund and `MIN_RELAY_PROFIT`. It runs one proof at a
+time, at most one per `PROVING_SECONDS`. A latency tip that it earned adds to the relay tip that pays for a refund. It
+runs such a request itself only if the payment without the tip covers the run's cost, less the refund that the run
+saves.
 
 Set on the prover node:
 

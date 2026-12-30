@@ -9,33 +9,52 @@ import type { Hex } from 'viem';
 export interface RequestRecord {
   request: RelayRequest;
   l2TxHash: TxHash;
-  l1TxHash?: Hex;
+}
+
+export interface ExecutedRecord extends RequestRecord {
+  l1TxHash: Hex;
+}
+
+export interface RelayerState {
+  executed: ExecutedRecord[];
+  coveredTips: RequestRecord[];
 }
 
 interface StoredRecord {
   request: { [K in keyof RelayRequest]: RelayRequest[K] extends bigint ? string : RelayRequest[K] };
   l2TxHash: string;
-  l1TxHash?: Hex;
 }
 
-export function loadState(path: string): RequestRecord[] {
+interface StoredState {
+  executed: (StoredRecord & { l1TxHash: Hex })[];
+  coveredTips: StoredRecord[];
+}
+
+export function loadState(path: string): RelayerState {
   let json: string;
   try {
     json = readFileSync(path, 'utf8');
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
-      return [];
+      return { executed: [], coveredTips: [] };
     }
     throw err;
   }
-  return (JSON.parse(json) as StoredRecord[]).map(toRequestRecord);
+  const { executed, coveredTips } = JSON.parse(json) as StoredState;
+  return {
+    executed: executed.map(record => ({ ...toRequestRecord(record), l1TxHash: record.l1TxHash })),
+    coveredTips: coveredTips.map(toRequestRecord),
+  };
 }
 
 // The caller broadcasts once this returns, so the file must be on the disk by then. The rename replaces the file
 // whole, and the flushes before and after it make a power loss leave either the old file or the new one.
-export function saveState(path: string, records: RequestRecord[]): void {
+export function saveState(path: string, { executed, coveredTips }: RelayerState): void {
   // The caller's entries carry more than a record, and only the record goes in the file.
-  const stored = records.map(({ request, l2TxHash, l1TxHash }) => ({ request, l2TxHash, l1TxHash }));
+  const stored = {
+    executed: executed.map(({ request, l2TxHash, l1TxHash }) => ({ request, l2TxHash, l1TxHash })),
+    coveredTips: coveredTips.map(({ request, l2TxHash }) => ({ request, l2TxHash })),
+  };
   const json = JSON.stringify(stored, (_, value) => (typeof value === 'bigint' ? value.toString() : value));
   const temp = `${path}.tmp`;
   const file = openSync(temp, 'w');
@@ -54,7 +73,7 @@ export function saveState(path: string, records: RequestRecord[]): void {
   }
 }
 
-function toRequestRecord({ request, l2TxHash, l1TxHash }: StoredRecord): RequestRecord {
+function toRequestRecord({ request, l2TxHash }: StoredRecord): RequestRecord {
   return {
     request: {
       app: request.app,
@@ -73,6 +92,5 @@ function toRequestRecord({ request, l2TxHash, l1TxHash }: StoredRecord): Request
       salt: request.salt,
     },
     l2TxHash: TxHash.fromString(l2TxHash),
-    l1TxHash,
   };
 }

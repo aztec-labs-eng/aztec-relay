@@ -42,7 +42,7 @@ struct OutboxWitness {
   bytes32[] path;
 }
 
-struct ProvenRequest {
+struct Claim {
   RelayRequest request;
   OutboxWitness outbox;
 }

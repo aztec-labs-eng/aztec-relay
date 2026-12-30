@@ -8,7 +8,7 @@ import {DataStructures} from "@aztec/core/libraries/DataStructures.sol";
 import {IProofTimestamper} from "@core/interfaces/IProofTimestamper.sol";
 import {IRelayExecutor} from "@core/interfaces/IRelayExecutor.sol";
 import {IRelayVault} from "@core/interfaces/IRelayVault.sol";
-import {OutboxWitness, ProvenRequest, RelayLib, RelayRequest} from "@core/RelayLib.sol";
+import {Claim, OutboxWitness, RelayLib, RelayRequest} from "@core/RelayLib.sol";
 import {IERC20} from "@oz/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@oz/token/ERC20/utils/SafeERC20.sol";
 
@@ -51,7 +51,7 @@ contract RelayVault is IRelayVault {
   }
 
   /// @notice Pays the caller for requests it executed earlier, each proven by its receipt in the executor.
-  function claim(ProvenRequest[] calldata _claims) external returns (uint256 total) {
+  function claim(Claim[] calldata _claims) external returns (uint256 total) {
     for (uint256 i = 0; i < _claims.length; i++) {
       RelayRequest calldata request = _claims[i].request;
       bytes32 id = RelayLib.requestId(request);
@@ -59,31 +59,29 @@ contract RelayVault is IRelayVault {
 
       (address relayer, uint96 gasPayment) = EXECUTOR.receipts(id);
       require(relayer == msg.sender, ReceiptNotFound(i));
-      (uint256 payment,) = _settle(id, request, _claims[i].outbox, gasPayment);
-      total += payment;
-      emit Claimed(id, msg.sender, payment);
+      total += _settle(id, request, _claims[i].outbox, gasPayment);
     }
     AZTEC.safeTransfer(msg.sender, total);
   }
 
-  /// @notice Pays the caller the relay tips of unclaimed requests and returns the rest to their apps' remainders. Opens
-  /// after a request's last deadline, or `CLAIM_WINDOW` later if the request ran.
-  /// @dev Relayers race for refunds, and one request that is already settled reverts the whole batch. We accept this:
-  /// relayers are likely to send the same batch, so the winner takes all of it, as it would without batching.
-  function refund(ProvenRequest[] calldata _refunds) external returns (uint256 total) {
-    for (uint256 i = 0; i < _refunds.length; i++) {
-      RelayRequest calldata request = _refunds[i].request;
-      bytes32 id = RelayLib.requestId(request);
-      (address relayer,) = EXECUTOR.receipts(id);
-      uint256 claimWindow = relayer == address(0) ? 0 : CLAIM_WINDOW;
-      require(block.timestamp > RelayLib.lastDeadline(request) + claimWindow, RefundTooEarly(i));
-      _consume(id, _refunds[i].outbox);
-
-      (uint256 payment, uint256 remainder) = _settle(id, request, _refunds[i].outbox, 0);
-      total += payment;
-      emit Refunded(id, msg.sender, payment, remainder);
+  /// @notice Returns an unclaimed request's payment to its app's remainder. Opens after the request's last deadline, or
+  /// `CLAIM_WINDOW` later if the request ran.
+  function refund(RelayRequest calldata _request, OutboxWitness calldata _witness) external {
+    bytes32 id = RelayLib.requestId(_request);
+    (address relayer,) = EXECUTOR.receipts(id);
+    uint256 claimWindow = relayer == address(0) ? 0 : CLAIM_WINDOW;
+    require(block.timestamp > RelayLib.lastDeadline(_request) + claimWindow, RefundTooEarly());
+    _consume(id, _witness);
+    uint256 amount = RelayLib.maxGasPayment(_request) + _request.relayTip;
+    address prover = latencyTipProver(_request, _witness);
+    if (prover == address(0)) {
+      amount += _request.latencyTip;
+    } else {
+      emit LatencyTipPaid(id, prover, _request.latencyTip);
+      AZTEC.safeTransfer(prover, _request.latencyTip);
     }
-    AZTEC.safeTransfer(msg.sender, total);
+    remainders[_request.app] += amount;
+    emit Refunded(id, amount);
   }
 
   /// @notice Credits the app's remainder back to its L2 balance.
@@ -117,8 +115,8 @@ contract RelayVault is IRelayVault {
     RelayRequest calldata _request,
     OutboxWitness calldata _witness,
     uint256 _gasPayment
-  ) internal returns (uint256 payment, uint256 remainder) {
-    remainder = RelayLib.maxGasPayment(_request) - _gasPayment;
+  ) internal returns (uint256 payment) {
+    uint256 remainder = RelayLib.maxGasPayment(_request) - _gasPayment;
     payment = _gasPayment + _request.relayTip;
     address prover = latencyTipProver(_request, _witness);
     if (prover == address(0)) {
@@ -132,6 +130,7 @@ contract RelayVault is IRelayVault {
       }
     }
     remainders[_request.app] += remainder;
+    emit Claimed(_requestId, msg.sender, payment);
   }
 
   function _consume(bytes32 _content, OutboxWitness calldata _witness) internal {

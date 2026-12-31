@@ -3,6 +3,15 @@ use aztec::{protocol::address::EthAddress, test::helpers::test_environment::Test
 
 #[test(should_fail_with = "Deadline too far in the future")]
 unconstrained fn deadline_beyond_a_day() {
+    request(2 * 24 * 3600, 0);
+}
+
+#[test(should_fail_with = "Insufficient relay balance")]
+unconstrained fn cost_above_the_balance() {
+    request(3600, 1);
+}
+
+unconstrained fn request(lifetime: u64, relay_tip: u128) {
     let mut env = TestEnvironment::new();
     let app = env.create_light_account();
     let ledger = env.deploy("RelayLedger").without_initializer();
@@ -16,8 +25,8 @@ unconstrained fn deadline_beyond_a_day() {
         gas_limit: 0,
         max_aztec_per_gas: 0,
         max_priority_aztec_per_gas: 0,
-        relay_tip: 0,
-        deadline: env.last_block_timestamp() + 2 * 24 * 3600,
+        relay_tip,
+        deadline: env.last_block_timestamp() + lifetime,
         latency_tip: 0,
         latency_deadline: 0,
         salt: 0,

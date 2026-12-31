@@ -90,7 +90,9 @@ pub contract RelayLedger {
     #[only_self]
     fn _request_relay(request: RelayRequest, max_cost: u128) {
         let balance = self.storage.balances.at(request.app);
-        balance.write(balance.read() - max_cost);
+        let available = balance.read();
+        assert(available >= max_cost, "Insufficient relay balance");
+        balance.write(available - max_cost);
         self.emit(RelayRequested { request });
     }
 
